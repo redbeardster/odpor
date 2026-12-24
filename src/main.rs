@@ -841,7 +841,7 @@ where
                     last_write_vc[res_idx] = event_vc.clone();
                     last_read_vc[res_idx].fill(0);
                 } else {
-                    last_read_vc[res_idx][p] = depth + 1;
+                    Self::merge_vc(&mut last_read_vc[res_idx], &event_vc);
                 }
             }
             let child_node = self.tracer.alloc_node("...", "#FFFFFF");
