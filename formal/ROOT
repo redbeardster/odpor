@@ -3,7 +3,7 @@ session Opdr = "HOL-Library" +
     Formal model of the sequential-consistency fragment of the opdr checker:
     language, operational semantics, independence, Mazurkiewicz traces,
     vector clocks, sleep sets, classical DPOR, source sets, wakeup trees,
-    and sleep-set search.
+    sleep-set search, source-set search, and source sets with sleep sets.
   "
   options [timeout = 600]
   theories
@@ -17,4 +17,6 @@ session Opdr = "HOL-Library" +
     Opdr_Source
     Opdr_Search
     Opdr_Cover
+    Opdr_SourceSearch
+    Opdr_SourceSleep
     Opdr_Examples
