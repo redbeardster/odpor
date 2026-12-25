@@ -3,7 +3,23 @@ session Opdr = "HOL-Library" +
     Formal model of the sequential-consistency fragment of the opdr checker:
     language, operational semantics, independence, Mazurkiewicz traces,
     vector clocks, sleep sets, classical DPOR, source sets, wakeup trees,
-    sleep-set search, source-set search, and source sets with sleep sets.
+    sleep-set search, source-set search, source sets with sleep sets,
+    wakeup-tree search, race-inserting DPOR search, coverage
+    steps for singleton and length-two reversals, and auxiliary
+    lemmas for partial wakeup trees, and a recursive covering
+    invariant for open wakeup trees, preserved by singleton
+    race insertion. In the formal model a seeded child is a
+    leaf, so the race-inserting search covers jump-free
+    Mazurkiewicz classes.     The checker restores every enabled
+    process outside the sleep set, and that search covers
+    jump-free Mazurkiewicz classes.
+    TSO store buffers, flush actors, apply/undo,
+    independence of TSO steps, Mazurkiewicz traces
+    of TSO actor sequences, vector clocks characterizing
+    TSO happens-before, sleep sets, and sleep-set
+    search covering jump-free TSO Mazurkiewicz classes.
+    CAS spinlock executions are unbounded, so a fixed max_steps
+    misses some finished runs, and opposite mutex orders deadlock.
   "
   options [timeout = 600]
   theories
@@ -19,4 +35,20 @@ session Opdr = "HOL-Library" +
     Opdr_Cover
     Opdr_SourceSearch
     Opdr_SourceSleep
+    Opdr_WakeupSearch
+    Opdr_DporSearch
+    Opdr_DporCover
+    Opdr_DporAux
+    Opdr_DporRec
+    Opdr_CheckerCover
+    Opdr_Tso
+    Opdr_TsoIndependence
+    Opdr_TsoTraces
+    Opdr_TsoClocks
+    Opdr_TsoClockChar
+    Opdr_TsoSleep
+    Opdr_TsoSearch
+    Opdr_TsoCover
+    Opdr_TsoExamples
     Opdr_Examples
+    Opdr_Spinlock

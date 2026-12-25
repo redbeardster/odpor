@@ -781,11 +781,13 @@ where
             self.tracer.update_node(node_id, "Sleep-Pruned", "#ECEFF1");
             return pending_races;
         }
-        if w.children.is_empty() {
-            w.is_leaf = false;
-            for &pid in &enabled_not_sleep {
-                w.children.entry(pid).or_default();
-            }
+        // A race may insert a sequence into a child that has not been
+        // explored yet. That insertion must not drop an enabled process
+        // outside the sleep set: the omitted continuation can be the only
+        // linearization of its Mazurkiewicz class.
+        w.is_leaf = false;
+        for &pid in &enabled_not_sleep {
+            w.children.entry(pid).or_default();
         }
         let real_procs = self.program.len();
         let mut processed = HashSet::new();
@@ -1189,6 +1191,41 @@ mod tests {
             !checker.bug_traces.is_empty(),
             "must observe the schedule where thread 2 enters the critical section first"
         );
+    }
+
+    #[test]
+    fn partial_wakeup_keeps_uncovered_continuation() {
+        // Sleep-set search explores 99 traces of this program. Before the
+        // missing roots were restored, a length-two reversal left a partial
+        // child that skipped process 2 and lost the singleton class
+        // [2, 2, 2, 1, 1, 1, 0, 0, 0].
+        let program = vec![
+            vec![
+                Op::WriteConst { var: 0, val: 1 },
+                Op::Read { var: 0, reg: 0 },
+                Op::WriteConst { var: 1, val: 1 },
+            ],
+            vec![
+                Op::WriteConst { var: 1, val: 1 },
+                Op::Read { var: 1, reg: 0 },
+                Op::Read { var: 0, reg: 1 },
+            ],
+            vec![
+                Op::WriteConst { var: 1, val: 1 },
+                Op::WriteConst { var: 0, val: 1 },
+                Op::Read { var: 1, reg: 0 },
+            ],
+        ];
+        let checker = run_checker(
+            program,
+            2,
+            2,
+            0,
+            MemoryModel::SequentialConsistency,
+            16,
+            |_, _| true,
+        );
+        assert_eq!(checker.explored_traces, 99);
     }
 
     #[test]
