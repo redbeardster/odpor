@@ -8,7 +8,7 @@ text \<open>
   matching the checker: an empty wakeup tree, including a leaf child, is
   filled with all awake enabled processes. A seeded search follows the same
   processes as sleep-set search, and therefore covers every Mazurkiewicz
-  class of a jump-free program. After a conflicting process enters the
+  class whose maximal run fits in the fuel. After a conflicting process enters the
   sleep set, the remaining awake processes need not form a source set:
   the covered class was already explored by the sleeping sibling.
 \<close>
@@ -385,18 +385,16 @@ proof -
 qed
 
 theorem wake_explore_covers:
-  assumes jf: "jump_free P"
-    and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
-    and openW: "wt_open W"
+  assumes openW: "wt_open W"
     and sleep0: "Sleep = {}"
-    and fuel: "rem_steps P s \<le> fuel"
+    and fuel: "length w \<le> fuel"
     and max: "maximal_run P s w"
   shows "\<exists>w'. w' \<in> wake_explore fuel P s Sleep W \<and> trace_equiv P s w w'"
 proof -
   have eq: "wake_explore fuel P s Sleep W = sleep_explore fuel P s Sleep"
     by (rule wake_explore_open_eq_sleep[OF openW])
   have "\<exists>w'. w' \<in> sleep_explore fuel P s Sleep \<and> trace_equiv P s w w'"
-    using sleep_explore_covers[OF jf pc fuel max] sleep0 by simp
+    using sleep_explore_covers[OF max fuel] sleep0 by simp
   then show ?thesis using eq by simp
 qed
 
@@ -439,27 +437,6 @@ lemma conflict_writes_run10:
 lemma conflict_writes_not_independent:
   "\<not> independent_ops (WriteConst 0 1) (WriteConst 0 2)"
   by (simp add: independent_ops_def conflict_def)
-
-lemma adjacent_swap_length:
-  assumes "adjacent_swap P s u v"
-  shows "length u = length v"
-  using assms by (cases) simp
-
-lemma trace_equiv_length:
-  assumes "trace_equiv P s u v"
-  shows "length u = length v"
-proof -
-  have "rtranclp (adjacent_swap P s) u v" using assms by (simp add: trace_equiv_def)
-  then show ?thesis
-  proof (induct rule: rtranclp_induct)
-    case base
-    then show ?case by simp
-  next
-    case (step y z)
-    have "length y = length z" by (rule adjacent_swap_length[OF step.hyps(2)])
-    then show ?case using step.hyps by simp
-  qed
-qed
 
 lemma conflict_writes_mem01:
   "mem_of (the (run prog_conflict_writes initial_state [0, 1])) 0 = 2"

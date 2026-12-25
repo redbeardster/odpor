@@ -6,10 +6,12 @@ text \<open>
   Recursive covering invariant for wakeup trees.
   At each nonterminal state the ready tree covers every run that sleep
   has not postponed, and every awake root leads to a child tree that
-  covers the continuations after the sleep update. For a jump-free
-  program with enough fuel, an open tree satisfies the invariant.
-  A singleton insertion turns the child of the inserted process into a
-  leaf, which is the length-one case of the same invariant.
+  covers the continuations after the sleep update. If every reachable
+  state has a maximal continuation and every maximal run fits in the
+  fuel, an open tree satisfies the invariant. Jump-free programs with
+  enough remaining instructions are a special case. A singleton
+  insertion turns the child of the inserted process into a leaf, which
+  is the length-one case of the same invariant.
 \<close>
 
 definition run_bound :: "program \<Rightarrow> state \<Rightarrow> nat \<Rightarrow> bool" where
@@ -84,6 +86,51 @@ proof (unfold run_bound_def, intro allI impI)
   then show "length w \<le> fuel" using fuel by simp
 qed
 
+definition always_terminates :: "program \<Rightarrow> state \<Rightarrow> bool" where
+  "always_terminates P s \<longleftrightarrow>
+     (\<forall>w s'. run P s w = Some s' \<longrightarrow> (\<exists>v. maximal_run P s' v))"
+
+lemma always_terminates_self:
+  assumes allterm: "always_terminates P s"
+  shows "\<exists>w. maximal_run P s w"
+proof -
+  have reached: "run P s [] = Some s" by simp
+  have "\<forall>w s'. run P s w = Some s' \<longrightarrow> (\<exists>v. maximal_run P s' v)"
+    using allterm by (simp add: always_terminates_def)
+  then show ?thesis using reached by blast
+qed
+
+lemma always_terminates_step:
+  assumes allterm: "always_terminates P s"
+    and step: "step P p s = Some s'"
+  shows "always_terminates P s'"
+proof (unfold always_terminates_def, intro allI impI)
+  fix w s''
+  assume reached: "run P s' w = Some s''"
+  have from_s: "run P s (p # w) = Some s''" using step reached by simp
+  have "\<forall>u t. run P s u = Some t \<longrightarrow> (\<exists>v. maximal_run P t v)"
+    using allterm by (simp add: always_terminates_def)
+  then show "\<exists>v. maximal_run P s'' v" using from_s by blast
+qed
+
+lemma jump_free_run_pc_bound:
+  assumes jf: "jump_free P"
+    and run: "run P s w = Some s'"
+    and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
+  shows "\<forall>q < n_procs P. pc_of s' q \<le> length (code P q)"
+  using run pc
+proof (induct w arbitrary: s)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons p ps)
+  obtain s1 where step: "step P p s = Some s1" and rest: "run P s1 ps = Some s'"
+    using Cons.prems by (auto split: option.splits)
+  have pc1: "\<forall>q < n_procs P. pc_of s1 q \<le> length (code P q)"
+    by (rule jump_free_step_pc_bound[OF jf step Cons.prems(2)])
+  show ?case by (rule Cons.hyps[OF rest pc1])
+qed
+
 lemma jump_free_maximal_exists:
   assumes jf: "jump_free P"
     and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
@@ -118,9 +165,21 @@ proof (induct "rem_steps P s" arbitrary: s rule: less_induct)
   qed
 qed
 
-lemma run_bound_zero_terminal:
+lemma jump_free_always_terminates:
   assumes jf: "jump_free P"
     and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
+  shows "always_terminates P s"
+proof (unfold always_terminates_def, intro allI impI)
+  fix w s'
+  assume run: "run P s w = Some s'"
+  have pc': "\<forall>q < n_procs P. pc_of s' q \<le> length (code P q)"
+    by (rule jump_free_run_pc_bound[OF jf run pc])
+  show "\<exists>v. maximal_run P s' v"
+    by (rule jump_free_maximal_exists[OF jf pc'])
+qed
+
+lemma run_bound_zero_terminal:
+  assumes allterm: "always_terminates P s"
     and bound: "run_bound P s 0"
   shows "terminal P s"
 proof (rule ccontr)
@@ -130,11 +189,10 @@ proof (rule ccontr)
     using enabled_next_the[OF en] by simp
   have step: "step P p s = Some (exec_op p (the (next_op P p s)) s)"
     using enabled_next_the[OF en] by simp
-  have pc_step: "\<forall>q < n_procs P.
-      pc_of (exec_op p (the (next_op P p s)) s) q \<le> length (code P q)"
-    by (rule jump_free_step_pc_bound[OF jf step pc])
+  have term_child: "always_terminates P (exec_op p (the (next_op P p s)) s)"
+    by (rule always_terminates_step[OF allterm step])
   obtain w where max: "maximal_run P (exec_op p (the (next_op P p s)) s) w"
-    using jump_free_maximal_exists[OF jf pc_step] by blast
+    using always_terminates_self[OF term_child] by blast
   have max': "maximal_run P s (p # w)"
     by (rule maximal_run_cons[OF en np max])
   have allb: "\<forall>w. maximal_run P s w \<longrightarrow> length w \<le> 0"
@@ -142,6 +200,13 @@ proof (rule ccontr)
   have "length (p # w) \<le> 0" using allb max' by blast
   then show False by simp
 qed
+
+lemma jump_free_run_bound_zero_terminal:
+  assumes jf: "jump_free P"
+    and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
+    and bound: "run_bound P s 0"
+  shows "terminal P s"
+  by (rule run_bound_zero_terminal[OF jump_free_always_terminates[OF jf pc] bound])
 
 lemma covers_fuel_terminal:
   assumes "terminal P s"
@@ -160,24 +225,21 @@ lemma covers_fuel_ready:
   using cov live by (simp add: Let_def)
 
 lemma open_covers_fuel:
-  assumes jf: "jump_free P"
-    and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
+  assumes allterm: "always_terminates P s"
     and openW: "wt_open W"
     and bound: "run_bound P s fuel"
   shows "covers_fuel fuel P s Sleep W"
-  using jf pc openW bound
+  using allterm openW bound
 proof (induct fuel arbitrary: s Sleep W)
   case 0
-  have jf0: "jump_free P" using 0 by simp
-  have pc0: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)" using 0 by simp
+  have term0: "always_terminates P s" using 0 by simp
   have bound0: "run_bound P s 0" using 0 by simp
   have "terminal P s"
-    by (rule run_bound_zero_terminal[OF jf0 pc0 bound0])
+    by (rule run_bound_zero_terminal[OF term0 bound0])
   then show ?case by simp
 next
   case (Suc n)
-  have jfS: "jump_free P" using Suc.prems by simp
-  have pcS: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)" using Suc.prems by simp
+  have alltermS: "always_terminates P s" using Suc.prems by simp
   have openS: "wt_open W" using Suc.prems by simp
   have boundS: "run_bound P s (Suc n)" using Suc.prems by simp
   show ?case
@@ -202,9 +264,8 @@ next
         using enabled_next_the[OF en] by simp
       have step: "step P p s = Some (exec_op p (the (next_op P p s)) s)"
         using enabled_next_the[OF en] by simp
-      have pc_child: "\<forall>q < n_procs P.
-          pc_of (exec_op p (the (next_op P p s)) s) q \<le> length (code P q)"
-        by (rule jump_free_step_pc_bound[OF jfS step pcS])
+      have term_child: "always_terminates P (exec_op p (the (next_op P p s)) s)"
+        by (rule always_terminates_step[OF alltermS step])
       have leaf: "wt_child (wake_ready P s Sleep W) p = WLeaf"
         by (rule wake_ready_open_child_leaf[OF openS en awake])
       have open_child: "wt_open (wt_child (wake_ready P s Sleep W) p)"
@@ -215,11 +276,19 @@ next
           (exec_op p (the (next_op P p s)) s)
           (sleep_update P s (the (next_op P p s)) Sleep)
           (wt_child (wake_ready P s Sleep W) p)"
-        by (rule Suc.hyps[OF jfS pc_child open_child bound_child])
+        by (rule Suc.hyps[OF term_child open_child bound_child])
     qed
     show ?thesis using False ready kids by (simp add: Let_def)
   qed
 qed
+
+lemma jump_free_open_covers_fuel:
+  assumes jf: "jump_free P"
+    and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
+    and openW: "wt_open W"
+    and bound: "run_bound P s fuel"
+  shows "covers_fuel fuel P s Sleep W"
+  by (rule open_covers_fuel[OF jump_free_always_terminates[OF jf pc] openW bound])
 
 definition ready_covers ::
   "nat \<Rightarrow> program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> wtree \<Rightarrow> bool"
@@ -238,15 +307,14 @@ lemma covers_fuel_Suc_ready:
   by (simp add: ready_covers_def Let_def)
 
 lemma open_ready_covers:
-  assumes jf: "jump_free P"
-    and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
+  assumes allterm: "always_terminates P s"
     and openW: "wt_open W"
     and bound: "run_bound P s (Suc n)"
     and live: "\<not> terminal P s"
   shows "ready_covers n P s Sleep (wake_ready P s Sleep W)"
 proof -
   have cov: "covers_fuel (Suc n) P s Sleep W"
-    by (rule open_covers_fuel[OF jf pc openW bound])
+    by (rule open_covers_fuel[OF allterm openW bound])
   have "seq_tree_covers P s Sleep (wake_ready P s Sleep W) \<and>
      (\<forall>p. p \<in> awake_roots P s Sleep (wake_ready P s Sleep W) \<longrightarrow>
         covers_fuel n P
@@ -316,8 +384,7 @@ proof -
 qed
 
 lemma ready_covers_insert_singleton:
-  assumes jf: "jump_free P"
-    and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
+  assumes allterm: "always_terminates P s"
     and bound: "run_bound P s (Suc n)"
     and cov: "ready_covers n P s Sleep W"
   shows "ready_covers n P s Sleep (wt_insert [r] W)"
@@ -350,9 +417,8 @@ proof -
         using enabled_next_the[OF en] by simp
       have step: "step P p s = Some (exec_op p (the (next_op P p s)) s)"
         using enabled_next_the[OF en] by simp
-      have pc_child: "\<forall>q < n_procs P.
-          pc_of (exec_op p (the (next_op P p s)) s) q \<le> length (code P q)"
-        by (rule jump_free_step_pc_bound[OF jf step pc])
+      have term_child: "always_terminates P (exec_op p (the (next_op P p s)) s)"
+        by (rule always_terminates_step[OF allterm step])
       have leaf: "wt_child (wt_insert [r] W) p = WLeaf"
         using True by (simp add: wt_insert_singleton_makes_leaf)
       have open_child: "wt_open (wt_child (wt_insert [r] W) p)"
@@ -363,7 +429,7 @@ proof -
           (exec_op p (the (next_op P p s)) s)
           (sleep_update P s (the (next_op P p s)) Sleep)
           (wt_child (wt_insert [r] W) p)"
-        by (rule open_covers_fuel[OF jf pc_child open_child bound_child])
+        by (rule open_covers_fuel[OF term_child open_child bound_child])
       then show ?thesis by simp
     next
       case False
@@ -384,8 +450,7 @@ proof -
 qed
 
 lemma ready_covers_insert_races_singletons:
-  assumes jf: "jump_free P"
-    and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
+  assumes allterm: "always_terminates P s"
     and bound: "run_bound P s (Suc n)"
     and ones: "\<forall>x\<in>set rs. fst x = d \<longrightarrow> length (snd x) = 1"
     and cov: "ready_covers n P s Sleep W"
@@ -409,7 +474,7 @@ next
     have len: "length (snd x) = 1" using Cons.prems(1) True by simp
     have seq: "snd x = [hd (snd x)]" by (rule length_one_eq_hd[OF len])
     have cov1: "ready_covers n P s Sleep (wt_insert [hd (snd x)] W)"
-      by (rule ready_covers_insert_singleton[OF jf pc bound Cons.prems(2)])
+      by (rule ready_covers_insert_singleton[OF allterm bound Cons.prems(2)])
     have "ready_covers n P s Sleep (insert_races_at d xs (wt_insert [hd (snd x)] W))"
       by (rule Cons.hyps[OF ones_xs cov1])
     then show ?thesis using True seq by simp
@@ -1002,9 +1067,7 @@ next
 qed
 
 theorem dpor_search_covers:
-  assumes jf: "jump_free P"
-    and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
-    and fuel: "rem_steps P s \<le> fuel"
+  assumes fuel: "length w \<le> fuel"
     and max: "maximal_run P s w"
   shows "\<exists>w'. w' \<in> dpor_search fuel P s \<and> trace_equiv P s w w'"
 proof -
@@ -1013,7 +1076,7 @@ proof -
   have eq: "fst (dpor_explore fuel P s {} wt_empty [] clock0) = sleep_explore fuel P s {}"
     by (rule dpor_explore_eq_sleep_open[OF wt_empty_open rep])
   have "\<exists>w'. w' \<in> sleep_explore fuel P s {} \<and> trace_equiv P s w w'"
-    by (rule sleep_explore_covers[OF jf pc fuel max])
+    by (rule sleep_explore_covers[OF max fuel])
   then obtain w' where mem: "w' \<in> sleep_explore fuel P s {}" and eqv: "trace_equiv P s w w'"
     by blast
   have "w' \<in> dpor_search fuel P s"

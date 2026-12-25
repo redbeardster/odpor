@@ -7,7 +7,8 @@ text \<open>
   it follows wakeup roots. A race inserted into a child that has not been
   explored yet therefore cannot drop a continuation. After this restoration
   the search follows the same processes as sleep-set search, for any
-  wakeup tree, and covers every Mazurkiewicz class of a jump-free program.
+  wakeup tree, and covers every Mazurkiewicz class whose maximal run
+  fits in the fuel.
 \<close>
 
 definition cover_ready :: "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> wtree \<Rightarrow> wtree" where
@@ -542,16 +543,14 @@ next
 qed
 
 theorem cover_search_covers:
-  assumes jf: "jump_free P"
-    and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
-    and fuel: "rem_steps P s \<le> fuel"
+  assumes fuel: "length w \<le> fuel"
     and max: "maximal_run P s w"
   shows "\<exists>w'. w' \<in> cover_search fuel P s \<and> trace_equiv P s w w'"
 proof -
   have eq: "fst (cover_explore fuel P s {} wt_empty [] clock0) = sleep_explore fuel P s {}"
     by (rule cover_explore_eq_sleep)
   have "\<exists>w'. w' \<in> sleep_explore fuel P s {} \<and> trace_equiv P s w w'"
-    by (rule sleep_explore_covers[OF jf pc fuel max])
+    by (rule sleep_explore_covers[OF max fuel])
   then obtain w' where mem: "w' \<in> sleep_explore fuel P s {}" and eqv: "trace_equiv P s w w'"
     by blast
   have "w' \<in> cover_search fuel P s"

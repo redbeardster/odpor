@@ -3,10 +3,11 @@ theory Opdr_Cover
 begin
 
 text \<open>
-  Sleep-set search covers Mazurkiewicz traces of jump-free sequential-
-  consistency programs. The explorer returns a depth-first path, and the
-  lexicographically first maximal linearization of each trace stays awake
-  at every step, so that linearization is explored.
+  Sleep-set search covers Mazurkiewicz traces of sequential-consistency
+  programs, including programs with jumps. The explorer returns a
+  depth-first path, and the lexicographically first maximal linearization
+  of each trace stays awake at every step, so that linearization is
+  explored whenever its length fits in the fuel.
 \<close>
 
 lemma adjacent_swap_sym:
@@ -424,19 +425,55 @@ definition dfs_first :: "program \<Rightarrow> state \<Rightarrow> pid list \<Ri
      maximal_run P s w \<and>
      (\<forall>w'. maximal_run P s w' \<and> trace_equiv P s w w' \<longrightarrow> \<not> dfs_before w' w)"
 
+lemma adjacent_swap_length:
+  assumes "adjacent_swap P s u v"
+  shows "length u = length v"
+  using assms by (cases) simp
+
+lemma trace_equiv_length:
+  assumes "trace_equiv P s u v"
+  shows "length u = length v"
+proof -
+  have "rtranclp (adjacent_swap P s) u v" using assms by (simp add: trace_equiv_def)
+  then show ?thesis
+  proof (induct rule: rtranclp_induct)
+    case base
+    then show ?case by simp
+  next
+    case (step y z)
+    have "length y = length z" by (rule adjacent_swap_length[OF step.hyps(2)])
+    then show ?case using step.hyps by simp
+  qed
+qed
+
+lemma maximal_equiv_finite:
+  assumes max: "maximal_run P s w"
+  shows "finite {w'. maximal_run P s w' \<and> trace_equiv P s w w'}"
+proof (rule finite_subset[OF _ finite_bounded_pid_lists
+    [where n = "length w" and k = "n_procs P"]])
+  show "{w'. maximal_run P s w' \<and> trace_equiv P s w w'} \<subseteq>
+      {w'. length w' \<le> length w \<and> (\<forall>p \<in> set w'. p < n_procs P)}"
+  proof
+    fix w' assume "w' \<in> {w'. maximal_run P s w' \<and> trace_equiv P s w w'}"
+    then have max': "maximal_run P s w'" and eqv: "trace_equiv P s w w'" by simp_all
+    obtain sf where run: "run P s w' = Some sf"
+      using max' by (auto simp: maximal_run_def)
+    have "length w' = length w" using trace_equiv_length[OF eqv] by simp
+    moreover have "\<forall>p \<in> set w'. p < n_procs P" by (rule run_pid_bound[OF run])
+    ultimately show "w' \<in> {w'. length w' \<le> length w \<and> (\<forall>p \<in> set w'. p < n_procs P)}"
+      by simp
+  qed
+qed
+
 lemma dfs_first_exists:
-  assumes jf: "jump_free P"
-    and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
-    and max: "maximal_run P s w"
+  assumes max: "maximal_run P s w"
   shows "\<exists>w'. dfs_first P s w' \<and> trace_equiv P s w w'"
 proof -
   define A where "A = {w'. maximal_run P s w' \<and> trace_equiv P s w w'}"
   have wA: "w \<in> A"
     using max trace_equiv_refl by (simp add: A_def)
   have finA: "finite A"
-  proof (rule finite_subset[OF _ jump_free_maximal_finite[OF jf pc]])
-    show "A \<subseteq> {w. maximal_run P s w}" by (auto simp: A_def)
-  qed
+    unfolding A_def by (rule maximal_equiv_finite[OF max])
   have Ane: "A \<noteq> {}" using wA by blast
   have maxA: "\<forall>u \<in> A. maximal_run P s u" by (auto simp: A_def)
   obtain w' where wA': "w' \<in> A" and min: "\<forall>u \<in> A. \<not> dfs_before u w'"
@@ -1630,19 +1667,14 @@ proof -
 qed
 
 theorem sleep_explore_covers:
-  assumes jf: "jump_free P"
-    and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
-    and fuel: "rem_steps P s \<le> fuel"
-    and max: "maximal_run P s w"
+  assumes max: "maximal_run P s w"
+    and fuel: "length w \<le> fuel"
   shows "\<exists>w'. w' \<in> sleep_explore fuel P s {} \<and> trace_equiv P s w w'"
 proof -
   obtain w' where first: "dfs_first P s w'" and eqv: "trace_equiv P s w w'"
-    using dfs_first_exists[OF jf pc max] by blast
+    using dfs_first_exists[OF max] by blast
   have path: "dfs_path P s {} w'" by (rule dfs_first_is_path[OF first])
-  obtain sf where run: "run P s w' = Some sf"
-    using first by (auto simp: dfs_first_def maximal_run_def)
-  have "length w' \<le> rem_steps P s"
-    by (rule jump_free_run_bounded[OF jf run pc])
+  have "length w' = length w" using trace_equiv_length[OF eqv] by simp
   then have len: "length w' \<le> fuel" using fuel by simp
   have mem: "w' \<in> sleep_explore fuel P s {}"
     by (rule dfs_path_explore[OF path len])
@@ -1651,6 +1683,21 @@ proof -
     show "w' \<in> sleep_explore fuel P s {} \<and> trace_equiv P s w w'"
       using mem eqv by simp
   qed
+qed
+
+corollary sleep_explore_covers_jump_free:
+  assumes jf: "jump_free P"
+    and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
+    and fuel: "rem_steps P s \<le> fuel"
+    and max: "maximal_run P s w"
+  shows "\<exists>w'. w' \<in> sleep_explore fuel P s {} \<and> trace_equiv P s w w'"
+proof -
+  obtain sf where run: "run P s w = Some sf"
+    using max by (auto simp: maximal_run_def)
+  have "length w \<le> rem_steps P s"
+    by (rule jump_free_run_bounded[OF jf run pc])
+  then have "length w \<le> fuel" using fuel by simp
+  then show ?thesis by (rule sleep_explore_covers[OF max])
 qed
 
 end

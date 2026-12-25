@@ -11,8 +11,8 @@ text \<open>
   The flush actor of a process writes the oldest buffered entry to memory.
   \<open>Fence\<close>, \<open>Cas\<close> and \<open>Lock\<close> are enabled only when the local buffer is empty.
   \<open>Unlock\<close> is enabled only for the current owner, as in the SC model.
-  The Rust checker currently treats \<open>Unlock\<close> as enabled whenever it is the
-  next instruction, and it does not require an empty buffer for \<open>Unlock\<close>.
+  The Rust checker uses the same ownership condition and, like this model,
+  does not require an empty buffer for \<open>Unlock\<close>.
 \<close>
 
 datatype tactor = AProc pid | AFlush pid

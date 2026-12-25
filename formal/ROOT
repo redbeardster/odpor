@@ -8,18 +8,24 @@ session Opdr = "HOL-Library" +
     steps for singleton and length-two reversals, and auxiliary
     lemmas for partial wakeup trees, and a recursive covering
     invariant for open wakeup trees, preserved by singleton
-    race insertion. In the formal model a seeded child is a
-    leaf, so the race-inserting search covers jump-free
-    Mazurkiewicz classes.     The checker restores every enabled
-    process outside the sleep set, and that search covers
-    jump-free Mazurkiewicz classes.
+    race insertion. The recursive invariant assumes that every
+    reachable state has a maximal continuation. In the formal
+    model a seeded child is a leaf, so the race-inserting search
+    covers Mazurkiewicz classes whose maximal run fits in the
+    fuel. The checker restores every enabled process outside the
+    sleep set, and that search covers the same classes.
     TSO store buffers, flush actors, apply/undo,
     independence of TSO steps, Mazurkiewicz traces
     of TSO actor sequences, vector clocks characterizing
-    TSO happens-before, sleep sets, and sleep-set
-    search covering jump-free TSO Mazurkiewicz classes.
-    CAS spinlock executions are unbounded, so a fixed max_steps
-    misses some finished runs, and opposite mutex orders deadlock.
+    TSO happens-before, sleep sets, sleep-set
+    search covering TSO Mazurkiewicz classes, source sets,
+    source sets with sleep sets, and wakeup-tree search.
+    Finished executions of n >= 2 spinlock threads are unbounded,
+    so a fixed max_steps misses some finished runs; every finished
+    run of n spinlock threads leaves the counter at n; and a cycle
+    of n mutexes deadlocks for every n >= 2.
+    The executable semantics is exported to OCaml for comparison
+    with the Rust checker.
   "
   options [timeout = 600]
   theories
@@ -49,6 +55,11 @@ session Opdr = "HOL-Library" +
     Opdr_TsoSleep
     Opdr_TsoSearch
     Opdr_TsoCover
+    Opdr_TsoSource
+    Opdr_TsoSourceSearch
+    Opdr_TsoSourceSleep
+    Opdr_TsoWakeupSearch
     Opdr_TsoExamples
     Opdr_Examples
     Opdr_Spinlock
+    Opdr_Export

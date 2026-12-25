@@ -566,18 +566,14 @@ proof -
 qed
 
 lemma source_sleep_covers:
-  assumes jf: "jump_free P"
-    and pc: "\<forall>r < n_procs P. pc_of s r \<le> length (code P r)"
-    and src: "\<forall>s' Sleep'. awake_source P s' Sleep' (Src s')"
+  assumes src: "\<forall>s' Sleep'. awake_source P s' Sleep' (Src s')"
     and sleep0: "Sleep = {}"
-    and fuel: "rem_steps P s \<le> fuel"
+    and fuel: "length w \<le> fuel"
     and max: "maximal_run P s w"
   shows "\<exists>w'. w' \<in> source_sleep_explore fuel P s Sleep Src \<and> trace_equiv P s w w'"
 proof -
   have gen: "\<forall>s Sleep w.
-      rem_steps P s \<le> fuel \<longrightarrow> maximal_run P s w \<longrightarrow>
-      (\<forall>r < n_procs P. pc_of s r \<le> length (code P r)) \<longrightarrow>
-      jump_free P \<longrightarrow>
+      length w \<le> fuel \<longrightarrow> maximal_run P s w \<longrightarrow>
       (\<exists>w'. w' \<in> source_sleep_explore fuel P s Sleep Src \<and> trace_equiv P s w w')"
     for fuel
   proof (induct fuel)
@@ -585,18 +581,10 @@ proof -
     show ?case
     proof (intro allI impI)
       fix s Sleep w
-      assume fuel0: "rem_steps P s \<le> 0"
+      assume fuel0: "length w \<le> 0"
         and max0: "maximal_run P s w"
-        and pc0: "\<forall>r < n_procs P. pc_of s r \<le> length (code P r)"
-        and jf0: "jump_free P"
-      have "terminal P s"
-      proof (rule ccontr)
-        assume nt: "\<not> terminal P s"
-        have "0 < rem_steps P s"
-          by (rule jump_free_nonterminal_rem_pos[OF jf0 pc0 nt])
-        then show False using fuel0 by simp
-      qed
-      then have wnil: "w = []" using max0 by (simp add: terminal_maximal_nil)
+      have wnil: "w = []" using fuel0 by simp
+      have "terminal P s" using max0 wnil by (simp add: maximal_run_def terminal_def)
       have mem0: "[] \<in> source_sleep_explore 0 P s Sleep Src"
         using \<open>terminal P s\<close> by (simp add: source_sleep_explore_terminal)
       show "\<exists>w'. w' \<in> source_sleep_explore 0 P s Sleep Src \<and> trace_equiv P s w w'"
@@ -610,10 +598,8 @@ proof -
     show ?case
     proof (intro allI impI)
       fix s Sleep w
-      assume fuelS: "rem_steps P s \<le> Suc fuel"
+      assume fuelS: "length w \<le> Suc fuel"
         and maxS: "maximal_run P s w"
-        and pcS: "\<forall>r < n_procs P. pc_of s r \<le> length (code P r)"
-        and jfS: "jump_free P"
       show "\<exists>w'. w' \<in> source_sleep_explore (Suc fuel) P s Sleep Src \<and>
           trace_equiv P s w w'"
       proof (cases "terminal P s")
@@ -648,13 +634,9 @@ proof -
         have enq: "enabled P q s" using maximal_run_step[OF max'[unfolded w']] by simp
         have step: "step P q s = Some (exec_op q (the (next_op P q s)) s)"
           using enabled_next_the[OF enq] by simp
-        have pc_child: "\<forall>r < n_procs P.
-            pc_of (exec_op q (the (next_op P q s)) s) r \<le> length (code P r)"
-          by (rule jump_free_step_pc_bound[OF jfS step pcS])
-        have rem_child: "rem_steps P (exec_op q (the (next_op P q s)) s) < rem_steps P s"
-          by (rule rem_steps_step[OF jfS step pcS])
-        have fuel_child: "rem_steps P (exec_op q (the (next_op P q s)) s) \<le> fuel"
-          using rem_child fuelS by simp
+        have len_eq: "length w' = length w" using trace_equiv_length[OF eqv] by simp
+        have fuel_child: "length rest' \<le> fuel"
+          using fuelS len_eq w' by simp
         have max_child: "maximal_run P (exec_op q (the (next_op P q s)) s) rest'"
           using maximal_run_step[OF max'[unfolded w']] by simp
         let ?Sleepq = "source_sleep_before P s Sleep Src q"
@@ -662,7 +644,7 @@ proof -
         have ih: "\<exists>v. v \<in> source_sleep_explore fuel P
               (exec_op q (the (next_op P q s)) s) ?childSleep Src \<and>
             trace_equiv P (exec_op q (the (next_op P q s)) s) rest' v"
-          using Suc.hyps fuel_child max_child pc_child jfS by blast
+          using Suc.hyps fuel_child max_child by blast
         obtain v where child_mem: "v \<in> source_sleep_explore fuel P
             (exec_op q (the (next_op P q s)) s) ?childSleep Src"
           and child_eqv: "trace_equiv P (exec_op q (the (next_op P q s)) s) rest' v"
@@ -685,7 +667,24 @@ proof -
       qed
     qed
   qed
-  show ?thesis using gen fuel max pc jf sleep0 by blast
+  show ?thesis using gen fuel max sleep0 by blast
+qed
+
+corollary source_sleep_covers_jump_free:
+  assumes jf: "jump_free P"
+    and pc: "\<forall>r < n_procs P. pc_of s r \<le> length (code P r)"
+    and src: "\<forall>s' Sleep'. awake_source P s' Sleep' (Src s')"
+    and sleep0: "Sleep = {}"
+    and fuel: "rem_steps P s \<le> fuel"
+    and max: "maximal_run P s w"
+  shows "\<exists>w'. w' \<in> source_sleep_explore fuel P s Sleep Src \<and> trace_equiv P s w w'"
+proof -
+  obtain sf where run: "run P s w = Some sf"
+    using max by (auto simp: maximal_run_def)
+  have "length w \<le> rem_steps P s"
+    by (rule jump_free_run_bounded[OF jf run pc])
+  then have len: "length w \<le> fuel" using fuel by simp
+  show ?thesis by (rule source_sleep_covers[OF src sleep0 len max])
 qed
 
 definition wt_roots :: "wtree \<Rightarrow> pid set" where

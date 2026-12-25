@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::env;
 use std::fs;
 
 type Pid = usize;
@@ -298,6 +299,7 @@ struct ModelChecker<F> {
     pruned_by_bound: usize,
     bug_traces: Vec<BugTrace>,
     deadlock_traces: Vec<Vec<(Pid, StepAction)>>,
+    finished_obs: Vec<(Vec<Val>, Vec<Vec<Val>>)>,
 }
 
 impl<F> ModelChecker<F>
@@ -328,6 +330,7 @@ where
             pruned_by_bound: 0,
             bug_traces: Vec::new(),
             deadlock_traces: Vec::new(),
+            finished_obs: Vec::new(),
         }
     }
 
@@ -402,6 +405,7 @@ where
                             Op::Lock { mutex } => {
                                 mutex_owners[mutex].is_none() && store_buffers[actor].is_empty()
                             }
+                            Op::Unlock { mutex } => mutex_owners[mutex] == Some(actor),
                             Op::Cas { .. } | Op::Fence => store_buffers[actor].is_empty(),
                             _ => true,
                         }
@@ -755,6 +759,10 @@ where
                 && store_buffers.iter().all(|b| b.is_empty());
             if all_finished {
                 self.explored_traces += 1;
+                let obs = (memory.to_vec(), regs.to_vec());
+                if !self.finished_obs.contains(&obs) {
+                    self.finished_obs.push(obs);
+                }
                 if !(self.invariant)(memory, regs) {
                     let trace = execution.iter().map(|e| (e.pid, e.action)).collect();
                     self.bug_traces.push((trace, memory.clone(), regs.clone()));
@@ -900,7 +908,278 @@ where
         pending_races
     }
 }
+fn spinlock_program() -> Vec<Vec<Op>> {
+    let thread = vec![
+        Op::Cas {
+            var: 0,
+            expected: 0,
+            new_val: 1,
+            success_reg: 0,
+        },
+        Op::JumpIfZero {
+            reg: 0,
+            target_pc: 0,
+        },
+        Op::Read { var: 1, reg: 1 },
+        Op::WriteRegAdd {
+            var: 1,
+            reg: 1,
+            delta: 1,
+        },
+        Op::WriteConst { var: 0, val: 0 },
+    ];
+    vec![thread.clone(), thread]
+}
+
+fn print_case<F>(
+    name: &str,
+    program: Vec<Vec<Op>>,
+    num_vars: usize,
+    num_regs: usize,
+    num_mutexes: usize,
+    model: MemoryModel,
+    max_steps: usize,
+    invariant: F,
+) where
+    F: Fn(&[Val], &[Vec<Val>]) -> bool,
+{
+    let mut checker = ModelChecker::new(
+        program,
+        num_vars,
+        num_regs,
+        num_mutexes,
+        model,
+        max_steps,
+        false,
+        invariant,
+    );
+    checker.run(None);
+    println!(
+        "CASE {} traces={} bugs={} deadlocks={} pruned={}",
+        name,
+        checker.explored_traces,
+        checker.bug_traces.len(),
+        checker.deadlock_traces.len(),
+        checker.pruned_by_bound
+    );
+    for (trace, mem, regs) in &checker.bug_traces {
+        println!("BUG {} mem={:?} regs={:?} trace={:?}", name, mem, regs, trace);
+    }
+    for trace in &checker.deadlock_traces {
+        println!("DEADLOCK {} trace={:?}", name, trace);
+    }
+    let mut obs = checker.finished_obs.clone();
+    obs.sort();
+    for (mem, regs) in obs {
+        println!("OBS {} mem={:?} regs={:?}", name, mem, regs);
+    }
+}
+
+fn print_outcomes() {
+    print_case(
+        "racy_increment",
+        vec![
+            vec![
+                Op::Read { var: 0, reg: 0 },
+                Op::WriteRegAdd {
+                    var: 0,
+                    reg: 0,
+                    delta: 1,
+                },
+            ],
+            vec![
+                Op::Read { var: 0, reg: 0 },
+                Op::WriteRegAdd {
+                    var: 0,
+                    reg: 0,
+                    delta: 1,
+                },
+            ],
+        ],
+        1,
+        1,
+        0,
+        MemoryModel::SequentialConsistency,
+        8,
+        |mem, _| mem[0] == 2,
+    );
+    print_case(
+        "mutex_increment",
+        vec![
+            vec![
+                Op::Lock { mutex: 0 },
+                Op::Read { var: 0, reg: 0 },
+                Op::WriteRegAdd {
+                    var: 0,
+                    reg: 0,
+                    delta: 1,
+                },
+                Op::Unlock { mutex: 0 },
+            ],
+            vec![
+                Op::Lock { mutex: 0 },
+                Op::Read { var: 0, reg: 0 },
+                Op::WriteRegAdd {
+                    var: 0,
+                    reg: 0,
+                    delta: 1,
+                },
+                Op::Unlock { mutex: 0 },
+            ],
+        ],
+        1,
+        1,
+        1,
+        MemoryModel::SequentialConsistency,
+        16,
+        |mem, _| mem[0] == 2,
+    );
+    print_case(
+        "mutex_deadlock",
+        vec![
+            vec![
+                Op::Lock { mutex: 0 },
+                Op::Lock { mutex: 1 },
+                Op::Unlock { mutex: 1 },
+                Op::Unlock { mutex: 0 },
+            ],
+            vec![
+                Op::Lock { mutex: 1 },
+                Op::Lock { mutex: 0 },
+                Op::Unlock { mutex: 0 },
+                Op::Unlock { mutex: 1 },
+            ],
+        ],
+        0,
+        0,
+        2,
+        MemoryModel::SequentialConsistency,
+        16,
+        |_, _| true,
+    );
+    print_case(
+        "unlock_requires_owner",
+        vec![
+            vec![Op::Lock { mutex: 0 }, Op::Unlock { mutex: 0 }],
+            vec![Op::Unlock { mutex: 0 }],
+        ],
+        0,
+        0,
+        1,
+        MemoryModel::SequentialConsistency,
+        8,
+        |_, _| true,
+    );
+    print_case(
+        "spinlock",
+        spinlock_program(),
+        2,
+        2,
+        0,
+        MemoryModel::SequentialConsistency,
+        20,
+        |mem, _| mem[1] == 2,
+    );
+    print_case(
+        "store_buffering_sc",
+        vec![
+            vec![
+                Op::WriteConst { var: 0, val: 1 },
+                Op::Read { var: 1, reg: 0 },
+            ],
+            vec![
+                Op::WriteConst { var: 1, val: 1 },
+                Op::Read { var: 0, reg: 0 },
+            ],
+        ],
+        2,
+        1,
+        0,
+        MemoryModel::SequentialConsistency,
+        8,
+        |_mem, regs| !(regs[0][0] == 0 && regs[1][0] == 0),
+    );
+    print_case(
+        "store_buffering_tso",
+        vec![
+            vec![
+                Op::WriteConst { var: 0, val: 1 },
+                Op::Read { var: 1, reg: 0 },
+            ],
+            vec![
+                Op::WriteConst { var: 1, val: 1 },
+                Op::Read { var: 0, reg: 0 },
+            ],
+        ],
+        2,
+        1,
+        0,
+        MemoryModel::Tso,
+        20,
+        |_mem, regs| !(regs[0][0] == 0 && regs[1][0] == 0),
+    );
+    print_case(
+        "tso_forward",
+        vec![vec![
+            Op::WriteConst { var: 0, val: 1 },
+            Op::Read { var: 0, reg: 0 },
+        ]],
+        1,
+        1,
+        0,
+        MemoryModel::Tso,
+        8,
+        |_mem, regs| regs[0][0] == 1,
+    );
+    print_case(
+        "tso_message",
+        vec![
+            vec![
+                Op::WriteConst { var: 0, val: 1 },
+                Op::WriteConst { var: 1, val: 1 },
+            ],
+            vec![Op::Read { var: 1, reg: 0 }, Op::Read { var: 0, reg: 1 }],
+        ],
+        2,
+        2,
+        0,
+        MemoryModel::Tso,
+        16,
+        |_mem, regs| !(regs[1][0] == 1 && regs[1][1] == 0),
+    );
+    print_case(
+        "partial_wakeup",
+        vec![
+            vec![
+                Op::WriteConst { var: 0, val: 1 },
+                Op::Read { var: 0, reg: 0 },
+                Op::WriteConst { var: 1, val: 1 },
+            ],
+            vec![
+                Op::WriteConst { var: 1, val: 1 },
+                Op::Read { var: 1, reg: 0 },
+                Op::Read { var: 0, reg: 1 },
+            ],
+            vec![
+                Op::WriteConst { var: 1, val: 1 },
+                Op::WriteConst { var: 0, val: 1 },
+                Op::Read { var: 1, reg: 0 },
+            ],
+        ],
+        2,
+        2,
+        0,
+        MemoryModel::SequentialConsistency,
+        16,
+        |_, _| true,
+    );
+}
+
 fn main() {
+    if env::args().any(|arg| arg == "--outcomes") {
+        print_outcomes();
+        return;
+    }
     println!("=== ТЕСТ 1: Lock-Free Spinlock на CAS (Sequential Consistency) ===");
     let spinlock_thread = vec![
         Op::Cas {
@@ -1096,6 +1375,28 @@ mod tests {
             16,
             |_, _| true,
         );
+        assert!(!checker.deadlock_traces.is_empty());
+    }
+
+    #[test]
+    fn unlock_requires_owner() {
+        // Thread 1 starts with Unlock of a mutex it does not own. Only the
+        // owner may release the mutex, so thread 1 stays blocked and the
+        // finished run of thread 0 leaves a deadlock.
+        let program = vec![
+            vec![Op::Lock { mutex: 0 }, Op::Unlock { mutex: 0 }],
+            vec![Op::Unlock { mutex: 0 }],
+        ];
+        let checker = run_checker(
+            program,
+            0,
+            0,
+            1,
+            MemoryModel::SequentialConsistency,
+            8,
+            |_, _| true,
+        );
+        assert_eq!(checker.explored_traces, 0);
         assert!(!checker.deadlock_traces.is_empty());
     }
 

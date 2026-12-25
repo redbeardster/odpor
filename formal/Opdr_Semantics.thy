@@ -7,8 +7,7 @@ declare datatype_record_update [simp]
 text \<open>
   Operational semantics of the SC fragment.
   \<open>Unlock\<close> is enabled only for the current owner, which is the intended
-  mutex semantics. The Rust checker currently treats \<open>Unlock\<close> as enabled
-  whenever it is the next instruction.
+  mutex semantics. The Rust checker uses the same ownership condition.
 \<close>
 
 datatype_record state =

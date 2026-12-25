@@ -3,10 +3,11 @@ theory Opdr_TsoCover
 begin
 
 text \<open>
-  Sleep-set search covers Mazurkiewicz traces of jump-free TSO programs.
-  The explorer returns a depth-first path over process and flush actors,
-  and the lexicographically first maximal linearization of each trace
-  stays awake at every step.
+  Sleep-set search covers Mazurkiewicz traces of TSO programs, including
+  programs with jumps. The explorer returns a depth-first path over
+  process and flush actors, and the lexicographically first maximal
+  linearization of each trace stays awake at every step, so that
+  linearization is explored whenever its length fits in the fuel.
 \<close>
 
 lemma tso_enabled_imp_pid_bound:
@@ -259,19 +260,36 @@ proof -
   then show ?thesis using fin by (simp add: tso_maximal_run_def)
 qed
 
+lemma tso_maximal_equiv_finite:
+  assumes max: "tso_maximal_run P s w"
+  shows "finite {w'. tso_maximal_run P s w' \<and> tso_trace_equiv P s w w'}"
+proof (rule finite_subset[OF _ tso_finite_bounded_actor_lists
+    [where n = "length w" and k = "n_procs P"]])
+  show "{w'. tso_maximal_run P s w' \<and> tso_trace_equiv P s w w'} \<subseteq>
+      {w'. length w' \<le> length w \<and> (\<forall>actor \<in> set w'. tso_actor_pid actor < n_procs P)}"
+  proof
+    fix w' assume "w' \<in> {w'. tso_maximal_run P s w' \<and> tso_trace_equiv P s w w'}"
+    then have max': "tso_maximal_run P s w'" and eqv: "tso_trace_equiv P s w w'" by simp_all
+    obtain sf where run: "tso_run P s w' = Some sf"
+      using max' by (auto simp: tso_maximal_run_def)
+    have "length w' = length w" using tso_trace_equiv_length[OF eqv] by simp
+    moreover have "\<forall>actor \<in> set w'. tso_actor_pid actor < n_procs P"
+      by (rule tso_run_actor_bound[OF run])
+    ultimately show "w' \<in> {w'. length w' \<le> length w \<and>
+        (\<forall>actor \<in> set w'. tso_actor_pid actor < n_procs P)}"
+      by simp
+  qed
+qed
+
 lemma tso_dfs_first_exists:
-  assumes jf: "jump_free P"
-    and pc: "\<forall>q < n_procs P. tpc_of s q \<le> length (code P q)"
-    and max: "tso_maximal_run P s w"
+  assumes max: "tso_maximal_run P s w"
   shows "\<exists>w'. tso_dfs_first P s w' \<and> tso_trace_equiv P s w w'"
 proof -
   define A where "A = {w'. tso_maximal_run P s w' \<and> tso_trace_equiv P s w w'}"
   have wA: "w \<in> A"
     using max tso_trace_equiv_refl by (simp add: A_def)
   have finA: "finite A"
-  proof (rule finite_subset[OF _ tso_jump_free_maximal_finite[OF jf pc]])
-    show "A \<subseteq> {w. tso_maximal_run P s w}" by (auto simp: A_def)
-  qed
+    unfolding A_def by (rule tso_maximal_equiv_finite[OF max])
   have Ane: "A \<noteq> {}" using wA by blast
   obtain w' where wA': "w' \<in> A" and min: "\<forall>u \<in> A. \<not> tso_dfs_before P u w'"
     using tso_dfs_minimal_exists[OF finA Ane] by blast
@@ -1596,19 +1614,14 @@ proof -
 qed
 
 theorem tso_sleep_explore_covers:
-  assumes jf: "jump_free P"
-    and pc: "\<forall>q < n_procs P. tpc_of s q \<le> length (code P q)"
-    and fuel: "tso_measure P s \<le> fuel"
-    and max: "tso_maximal_run P s w"
+  assumes max: "tso_maximal_run P s w"
+    and fuel: "length w \<le> fuel"
   shows "\<exists>w'. w' \<in> tso_sleep_explore fuel P s {} \<and> tso_trace_equiv P s w w'"
 proof -
   obtain w' where first: "tso_dfs_first P s w'" and eqv: "tso_trace_equiv P s w w'"
-    using tso_dfs_first_exists[OF jf pc max] by blast
+    using tso_dfs_first_exists[OF max] by blast
   have path: "tso_dfs_path P s {} w'" by (rule tso_dfs_first_is_path[OF first])
-  obtain sf where run: "tso_run P s w' = Some sf"
-    using first by (auto simp: tso_dfs_first_def tso_maximal_run_def)
-  have "length w' \<le> tso_measure P s"
-    by (rule tso_jump_free_run_bounded[OF jf run pc])
+  have "length w' = length w" using tso_trace_equiv_length[OF eqv] by simp
   then have len: "length w' \<le> fuel" using fuel by simp
   have mem: "w' \<in> tso_sleep_explore fuel P s {}"
     by (rule tso_dfs_path_explore[OF path len])
@@ -1619,12 +1632,27 @@ proof -
   qed
 qed
 
+corollary tso_sleep_explore_covers_jump_free:
+  assumes jf: "jump_free P"
+    and pc: "\<forall>q < n_procs P. tpc_of s q \<le> length (code P q)"
+    and fuel: "tso_measure P s \<le> fuel"
+    and max: "tso_maximal_run P s w"
+  shows "\<exists>w'. w' \<in> tso_sleep_explore fuel P s {} \<and> tso_trace_equiv P s w w'"
+proof -
+  obtain sf where run: "tso_run P s w = Some sf"
+    using max by (auto simp: tso_maximal_run_def)
+  have "length w \<le> tso_measure P s"
+    by (rule tso_jump_free_run_bounded[OF jf run pc])
+  then have "length w \<le> fuel" using fuel by simp
+  then show ?thesis by (rule tso_sleep_explore_covers[OF max])
+qed
+
 corollary tso_sleep_explore_covers_initial:
   assumes jf: "jump_free P"
     and fuel: "tso_measure P initial_tso_state \<le> fuel"
     and max: "tso_maximal_run P initial_tso_state w"
   shows "\<exists>w'. w' \<in> tso_sleep_explore fuel P initial_tso_state {} \<and>
      tso_trace_equiv P initial_tso_state w w'"
-  by (rule tso_sleep_explore_covers[OF jf tso_pc_bound_initial fuel max])
+  by (rule tso_sleep_explore_covers_jump_free[OF jf tso_pc_bound_initial fuel max])
 
 end

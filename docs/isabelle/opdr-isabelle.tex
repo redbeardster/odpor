@@ -1,0 +1,764 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{fontspec}
+\usepackage{polyglossia}
+\setdefaultlanguage{russian}
+\setotherlanguage{english}
+
+\setmainfont{Charis SIL}[
+  Path=/usr/share/fonts/truetype/charis/,
+  Extension=.ttf,
+  UprightFont=CharisSIL-Regular,
+  BoldFont=CharisSIL-Bold,
+  ItalicFont=CharisSIL-Italic,
+  BoldItalicFont=CharisSIL-BoldItalic
+]
+\setsansfont{Charis SIL}[
+  Path=/usr/share/fonts/truetype/charis/,
+  Extension=.ttf,
+  UprightFont=CharisSIL-Regular,
+  BoldFont=CharisSIL-Bold,
+  ItalicFont=CharisSIL-Italic,
+  BoldItalicFont=CharisSIL-BoldItalic
+]
+\newfontfamily\isabellefont{Minion Pro}[
+  Path=/home/redbeard/.local/share/fonts/,
+  Extension=.ttf,
+  UprightFont=MinionPro-Regular,
+  BoldFont=MinionPro-Bold,
+  ItalicFont=MinionPro-It,
+  BoldItalicFont=MinionPro-BoldIt
+]
+\setmonofont{Charis SIL}[
+  Path=/usr/share/fonts/truetype/charis/,
+  Extension=.ttf,
+  UprightFont=CharisSIL-Regular,
+  BoldFont=CharisSIL-Bold,
+  ItalicFont=CharisSIL-Italic,
+  BoldItalicFont=CharisSIL-BoldItalic,
+  Scale=0.92
+]
+
+\usepackage[a4paper,margin=2.3cm]{geometry}
+\usepackage{titlesec}
+\titleformat{\section}{\sffamily\bfseries\Large}{\thesection}{0.7em}{}
+\titleformat{\subsection}{\sffamily\bfseries\large}{\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}{\sffamily\bfseries\normalsize}{\thesubsubsection}{0.6em}{}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+\usepackage{csquotes}
+\sloppy
+
+\definecolor{isabg}{HTML}{F7F4EE}
+\definecolor{isakw}{HTML}{000000}
+\definecolor{isacm}{HTML}{3F5F3F}
+\lstdefinelanguage{Isabelle}{
+  morekeywords={
+    theory,imports,begin,end,datatype,record,datatype_record,type_synonym,
+    definition,fun,function,primrec,abbreviation,lemma,theorem,corollary,
+    assumes,shows,where,and,if,then,else,case,of,let,in,
+    proof,qed,next,fix,assume,have,show,thus,hence,with,from,using,
+    unfolding,apply,by,done,sorry,oops,
+    inductive,inductive_set,instantiation,instance,
+    export_code,text
+  },
+  morecomment=[s]{(*}{*)},
+  sensitive=true
+}
+
+% Isabelle prints \<Rightarrow> and similar names as symbols.
+% Minion Pro has no glyphs for most of them, so the listing keeps
+% Minion Pro for text and sets the symbols in the document math font.
+\newcommand{\isamath}[1]{\emph{$#1$}}
+\newcommand{\isatext}[1]{\emph{#1}}
+\newcommand{\isasymlongleftrightarrow}{\isamath{\longleftrightarrow}}
+\newcommand{\isasymLongleftrightarrow}{\isamath{\Longleftrightarrow}}
+\newcommand{\isasymlongrightarrow}{\isamath{\longrightarrow}}
+\newcommand{\isasymLongrightarrow}{\isamath{\Longrightarrow}}
+\newcommand{\isasymlongleftarrow}{\isamath{\longleftarrow}}
+\newcommand{\isasymLongleftarrow}{\isamath{\Longleftarrow}}
+\newcommand{\isasymleftrightarrow}{\isamath{\leftrightarrow}}
+\newcommand{\isasymLeftrightarrow}{\isamath{\Leftrightarrow}}
+\newcommand{\isasymrightarrow}{\isamath{\rightarrow}}
+\newcommand{\isasymRightarrow}{\isamath{\Rightarrow}}
+\newcommand{\isasymleftarrow}{\isamath{\leftarrow}}
+\newcommand{\isasymLeftarrow}{\isamath{\Leftarrow}}
+\newcommand{\isasymmapsto}{\isamath{\mapsto}}
+\newcommand{\isasymlongmapsto}{\isamath{\longmapsto}}
+\newcommand{\isasymforall}{\isamath{\forall\,}}
+\newcommand{\isasymexists}{\isamath{\exists\,}}
+\newcommand{\isasymAnd}{\isamath{\bigwedge}}
+\newcommand{\isasymand}{\isamath{\wedge}}
+\newcommand{\isasymor}{\isamath{\vee}}
+\newcommand{\isasymnot}{\isamath{\neg}}
+\newcommand{\isasymle}{\isamath{\le}}
+\newcommand{\isasymge}{\isamath{\ge}}
+\newcommand{\isasymin}{\isamath{\in}}
+\newcommand{\isasymnotin}{\isamath{\notin}}
+\newcommand{\isasymsubseteq}{\isamath{\subseteq}}
+\newcommand{\isasymsubset}{\isamath{\subset}}
+\newcommand{\isasymunion}{\isamath{\cup}}
+\newcommand{\isasyminter}{\isamath{\cap}}
+\newcommand{\isasymemptyset}{\isamath{\emptyset}}
+\newcommand{\isasymlambda}{\isamath{\lambda}}
+\newcommand{\isasymcdot}{\isamath{\cdot}}
+\newcommand{\isasymtimes}{\isamath{\times}}
+\newcommand{\isasymcirc}{\isamath{\circ}}
+\newcommand{\isasymequiv}{\isamath{\equiv}}
+\newcommand{\isasymnoteq}{\isamath{\not=}}
+\newcommand{\isasymturnstile}{\isamath{\vdash}}
+\newcommand{\isasymTurnstile}{\isamath{\vDash}}
+\newcommand{\isasymlangle}{\isamath{\langle}}
+\newcommand{\isasymrangle}{\isamath{\rangle}}
+\newcommand{\isasymlbrakk}{\isamath{\mathopen{\lbrack\mkern-3mu\lbrack}}}
+\newcommand{\isasymrbrakk}{\isamath{\mathclose{\rbrack\mkern-3mu\rbrack}}}
+\newcommand{\isasymopen}{\isatext{\guilsinglleft}}
+\newcommand{\isasymclose}{\isatext{\guilsinglright}}
+\newcommand{\isasymColon}{\isamath{\mathrel{::}}}
+\newcommand{\isasymdots}{\isamath{\ldots}}
+\newcommand{\isasymbottom}{\isamath{\bot}}
+\newcommand{\isasymtop}{\isamath{\top}}
+\newcommand{\isasymnat}{\isamath{\mathbb{N}}}
+\newcommand{\isasymint}{\isamath{\mathbb{Z}}}
+\newcommand{\isasymreal}{\isamath{\mathbb{R}}}
+\newcommand{\isasymbool}{\isamath{\mathbb{B}}}
+\newcommand{\isasymalpha}{\isamath{\alpha}}
+\newcommand{\isasymbeta}{\isamath{\beta}}
+\newcommand{\isasymgamma}{\isamath{\gamma}}
+\newcommand{\isasymdelta}{\isamath{\delta}}
+
+\ExplSyntaxOn
+\tl_new:N \g_isa_literate_tl
+\tl_new:N \l_isa_sym_tl
+\cs_new_protected:Nn \isa_literate_add:nn
+  {
+    \tl_set:Nx \l_isa_sym_tl { \c_backslash_str < #1 > }
+    \tl_gput_right:Nx \g_isa_literate_tl
+      {
+        { \exp_not:V \l_isa_sym_tl }
+        { { \exp_not:n { #2 } } }
+        { 1 }
+      }
+  }
+% Longer names come first so a short name cannot steal a prefix.
+\isa_literate_add:nn { longleftrightarrow } { \isasymlongleftrightarrow }
+\isa_literate_add:nn { Longleftrightarrow } { \isasymLongleftrightarrow }
+\isa_literate_add:nn { longrightarrow } { \isasymlongrightarrow }
+\isa_literate_add:nn { Longrightarrow } { \isasymLongrightarrow }
+\isa_literate_add:nn { longleftarrow } { \isasymlongleftarrow }
+\isa_literate_add:nn { Longleftarrow } { \isasymLongleftarrow }
+\isa_literate_add:nn { longmapsto } { \isasymlongmapsto }
+\isa_literate_add:nn { Leftrightarrow } { \isasymLeftrightarrow }
+\isa_literate_add:nn { leftrightarrow } { \isasymleftrightarrow }
+\isa_literate_add:nn { Rightarrow } { \isasymRightarrow }
+\isa_literate_add:nn { Leftarrow } { \isasymLeftarrow }
+\isa_literate_add:nn { rightarrow } { \isasymrightarrow }
+\isa_literate_add:nn { leftarrow } { \isasymleftarrow }
+\isa_literate_add:nn { mapsto } { \isasymmapsto }
+\isa_literate_add:nn { subseteq } { \isasymsubseteq }
+\isa_literate_add:nn { supseteq } { \isamath{\supseteq} }
+\isa_literate_add:nn { subset } { \isasymsubset }
+\isa_literate_add:nn { supset } { \isamath{\supset} }
+\isa_literate_add:nn { emptyset } { \isasymemptyset }
+\isa_literate_add:nn { forall } { \isasymforall }
+\isa_literate_add:nn { exists } { \isasymexists }
+\isa_literate_add:nn { noteq } { \isasymnoteq }
+\isa_literate_add:nn { equiv } { \isasymequiv }
+\isa_literate_add:nn { lambda } { \isasymlambda }
+\isa_literate_add:nn { lbrakk } { \isasymlbrakk }
+\isa_literate_add:nn { rbrakk } { \isasymrbrakk }
+\isa_literate_add:nn { langle } { \isasymlangle }
+\isa_literate_add:nn { rangle } { \isasymrangle }
+\isa_literate_add:nn { turnstile } { \isasymturnstile }
+\isa_literate_add:nn { Turnstile } { \isasymTurnstile }
+\isa_literate_add:nn { notin } { \isasymnotin }
+\isa_literate_add:nn { union } { \isasymunion }
+\isa_literate_add:nn { inter } { \isasyminter }
+\isa_literate_add:nn { times } { \isasymtimes }
+\isa_literate_add:nn { cdot } { \isasymcdot }
+\isa_literate_add:nn { circ } { \isasymcirc }
+\isa_literate_add:nn { Colon } { \isasymColon }
+\isa_literate_add:nn { alpha } { \isasymalpha }
+\isa_literate_add:nn { beta } { \isasymbeta }
+\isa_literate_add:nn { gamma } { \isasymgamma }
+\isa_literate_add:nn { delta } { \isasymdelta }
+\isa_literate_add:nn { bottom } { \isasymbottom }
+\isa_literate_add:nn { open } { \isasymopen }
+\isa_literate_add:nn { close } { \isasymclose }
+\isa_literate_add:nn { dots } { \isasymdots }
+\isa_literate_add:nn { bool } { \isasymbool }
+\isa_literate_add:nn { real } { \isasymreal }
+\isa_literate_add:nn { nat } { \isasymnat }
+\isa_literate_add:nn { int } { \isasymint }
+\isa_literate_add:nn { And } { \isasymAnd }
+\isa_literate_add:nn { and } { \isasymand }
+\isa_literate_add:nn { or } { \isasymor }
+\isa_literate_add:nn { not } { \isasymnot }
+\isa_literate_add:nn { top } { \isasymtop }
+\isa_literate_add:nn { le } { \isasymle }
+\isa_literate_add:nn { ge } { \isasymge }
+\isa_literate_add:nn { in } { \isasymin }
+\use:x
+  {
+    \exp_not:N \lstset
+      {
+        literate = \exp_not:V \g_isa_literate_tl
+      }
+  }
+\ExplSyntaxOff
+
+\lstset{
+  language=Isabelle,
+  basicstyle=\isabellefont\small,
+  keywordstyle=\isabellefont\bfseries\color{isakw},
+  commentstyle=\isabellefont\itshape\color{isacm},
+  backgroundcolor=\color{isabg},
+  breaklines=true,
+  frame=single,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false
+}
+
+\newtheorem{definition}{Определение}
+\newtheorem{theorem}{Теорема}
+\newtheorem{lemma}{Лемма}
+
+\title{Документация формальной модели \texttt{opdr}\\
+\large язык, семантика, сокращение частичного порядка и сверка с проверщиком}
+\author{Сессия Isabelle/HOL \texttt{Opdr}}
+\date{25 декабря 2026}
+
+\begin{document}
+{\sffamily\maketitle}
+
+\begin{abstract}
+Документ описывает формальную модель репозитория \texttt{opdr}: зачем она
+построена, как устроены теории Isabelle/HOL и какой ход работы привёл к
+нынешним теоремам. Нарратив набран шрифтом Charis SIL. Фрагменты Isabelle
+набраны шрифтом Minion Pro и выделены в стиле Isabelle: ключевые слова
+полужирные, комментарии курсивные. Отдельно описана выгрузка исполнимой
+семантики в OCaml и сверка этой семантики с проверщиком на Rust.
+\end{abstract}
+
+\tableofcontents
+
+\section{Замысел формализации}
+
+Репозиторий \texttt{opdr} --- учебный бессостоятельный проверщик моделей.
+Он исследует чередования параллельной программы, не сохраняя полное
+пространство состояний как граф. Чтобы такое исследование было корректным,
+нужно знать, какие чередования неотличимы, какие процессы можно отложить и
+какие продолжения нельзя потерять после обнаруженной гонки.
+
+Формализация отвечает на три вопроса.
+\begin{enumerate}[leftmargin=1.4em]
+  \item Совпадает ли операционный шаг модели с шагом проверщика.
+  \item Покрывает ли поиск хотя бы одного представителя каждого класса
+  Мазуркевича, если длина максимального исполнения укладывается в запас
+  топлива.
+  \item Какие утверждения о конкретных программах следуют из семантики:
+  счётчик спинлока, взаимная блокировка, ограниченность глубины.
+\end{enumerate}
+
+Модель сознательно уже полной теории Optimal-DPOR. Формальное отношение
+happens-before следует конфликту шагов, а не фильтру гонок проверщика.
+Поиск с восстановлением корней покрывает классы Мазуркевича; это утверждение
+о каркасе после исправления, а не о буквальном Optimal-DPOR.
+
+\section{Как читать код Isabelle}
+
+Сессия называется \texttt{Opdr} и лежит в каталоге \texttt{formal/}.
+Каждая теория --- отдельный файл \texttt{.thy}. Теория начинается командой
+\texttt{theory}, перечисляет родителей в \texttt{imports} и заканчивается
+\texttt{end}.
+
+\begin{lstlisting}
+theory Opdr_Language
+  imports Main
+begin
+
+datatype op =
+    Read var reg
+  | WriteConst var val
+  | WriteRegAdd var reg val
+  | Cas var val val reg
+  | Lock mutex
+  | Unlock mutex
+  | JumpIfZero reg pct
+  | Fence
+
+end
+\end{lstlisting}
+
+Определения пишутся командами \texttt{definition} и \texttt{fun}.
+Утверждения --- командами \texttt{lemma}, \texttt{theorem} и
+\texttt{corollary}. Доказательство ведётся языком Isar: \texttt{proof},
+\texttt{have}, \texttt{show}, \texttt{qed}. Команда \texttt{text} содержит
+пояснение для читателя.
+
+Сборка сессии:
+\begin{lstlisting}
+isabelle build -D formal
+\end{lstlisting}
+
+В теориях нет \texttt{sorry} и нет \texttt{oops}. Каждое заявленное
+утверждение закрыто доказательством.
+
+\section{Ход работы}
+
+Работа шла слоями, и каждый следующий слой опирался на предыдущий.
+
+\begin{enumerate}[leftmargin=1.4em]
+  \item Язык и операционная семантика последовательной согласованности.
+  \item Независимость шагов, трассы и эквивалентность Мазуркевича.
+  \item Векторные часы и их характеристика через happens-before.
+  \item Sleep sets, source sets и wakeup trees.
+  \item Поиск и теоремы покрытия при ограниченной длине.
+  \item Рекурсивный инвариант wakeup tree и покрытие проверщика после
+  восстановления корней.
+  \item Модель TSO: буферы, акторы сброса, независимость, часы, поиск.
+  \item Конкретные программы: спинлок, предел глубины, взаимная блокировка.
+  \item Обобщение частных случаев: покрытие без требования отсутствия
+  переходов, счётчик $n$ потоков, неограниченность спинлока при
+  $n \ge 2$, цикл из $n$ мьютексов.
+\end{enumerate}
+
+Покрытие сначала доказывалось для программ без переходов, потому что у
+таких программ длина исполнения ограничена числом оставшихся инструкций.
+Позже выяснилось, что эквивалентные исполнения имеют одну длину, а списки
+процессов ограниченной длины конечны. Поэтому покрытие держится для любой
+программы, если максимальное исполнение укладывается в топливо.
+Отсутствие переходов осталось достаточным способом получить эту границу.
+
+При доказательстве покрытия проверщика обнаружилась ошибка Rust-кода:
+после исследования потомка дерево не возвращало все разрешённые процессы
+вне sleep set. Исправление вошло в проверщик, и теорема покрытия относится
+уже к исправленному каркасу.
+
+Отдельно был согласован \texttt{Unlock}: и формальная модель, и проверщик
+разрешают освобождение только текущему владельцу мьютекса.
+
+\section{Последовательная согласованность}
+
+\subsection{Язык}
+
+Теория \texttt{Opdr\_Language} задаёт идентификаторы процессов, переменных,
+регистров и мьютексов. Значение имеет тип целого числа. Операция --- один
+из восьми конструкторов: чтение, запись константы, запись суммы регистра и
+константы, CAS, захват, освобождение, условный переход и барьер.
+
+Ресурс операции нужен для независимости. Локальный ресурс имеют переход и
+барьер. Чтение, запись и CAS относятся к переменной. Захват и освобождение
+относятся к мьютексу. Записью считаются запись константы, запись суммы,
+CAS, захват и освобождение.
+
+Программа --- запись с числом процессов, переменных, регистров, мьютексов
+и функцией кода. Корректность программы означает, что процессов хотя бы
+один и каждая операция каждого процесса ссылается только на существующие
+переменные, регистры и мьютексы.
+
+\subsection{Состояние и шаг}
+
+Теория \texttt{Opdr\_Semantics} задаёт состояние: счётчик команд каждого
+процесса, память, регистры и владельцев мьютексов. Начальное состояние
+обнуляет память и регистры и не назначает владельцев.
+
+Следующая операция процесса определена, если процесс существует и его
+счётчик команд ещё не дошёл до конца кода. Захват разрешён только при
+свободном мьютексе. Освобождение разрешено только владельцу. Остальные
+корректные операции разрешены всегда.
+
+Исполнение операции меняет состояние так же, как проверщик:
+чтение пишет память в регистр, запись обновляет память, CAS сравнивает и
+записывает признак успеха, захват назначает владельца, освобождение
+снимает владельца, переход меняет счётчик команд, барьер только
+продвигает счётчик команд.
+
+Шаг процесса определён, если следующая операция существует и разрешена.
+Теория также задаёт захват следа отмены и саму отмену. Это соответствует
+тому, как проверщик откатывает состояние после возврата из потомка.
+
+\subsection{Независимость}
+
+Теория \texttt{Opdr\_Independence} определяет конфликт двух операций:
+обе имеют один и тот же нелокальный ресурс, и хотя бы одна из них ---
+запись. Два шага разных процессов независимы, если их операции не
+конфликтуют.
+
+Главный содержательный факт этого слоя --- ромб: если два шага разрешены
+и независимы, то их можно исполнить в любом порядке, и оба порядка
+приводят в одно состояние. На этом держится вся дальнейшая теория трасс.
+
+\subsection{Трассы Мазуркевича}
+
+Теория \texttt{Opdr\_Traces} задаёт исполнение списка процессов
+\texttt{run}. Пустой список оставляет состояние. Непустой список делает
+шаг головы и продолжает с хвоста.
+
+Эквивалентность Мазуркевича порождается перестановкой соседних
+независимых шагов. Доказано, что эквивалентные исполнения имеют одну
+длину и одно итоговое состояние. Максимальное исполнение --- исполнение,
+после которого ни один процесс не разрешён.
+
+\subsection{Часы}
+
+Теория \texttt{Opdr\_Clocks} задаёт векторные часы процессов и часы
+последней записи и последних чтений ресурса. Теорема характеристики
+говорит: событие $j$ видит событие $i$ тогда и только тогда, когда
+$i$ предшествует $j$ в отношении happens-before, построенном по
+конфликту шагов.
+
+Это утверждение о формальной модели. Фильтр гонок проверщика уже:
+он не считает гонкой пару с освобождением и отдельно трактует два
+захвата одного мьютекса. Поэтому совпадение часов с happens-before
+не означает, что проверщик вставляет гонку при каждом формальном
+конфликте.
+
+\subsection{Sleep sets}
+
+Теория \texttt{Opdr\_Sleep} переносит правило \texttt{update\_sleep}.
+После шага процесса $p$ спящий процесс $q$ остаётся спящим, если у него
+нет следующей операции или его следующая операция независима от только
+что исполненной. Следующая операция читается в состоянии до шага, как в
+проверщике.
+
+Sleep set откладывает процесс, пока не произойдёт зависимое событие.
+Если отложенный процесс так и не будет разбужен, его продолжение уже
+представлено другим чередованием.
+
+\section{Поиск и покрытие}
+
+\subsection{Классический DPOR}
+
+Теория \texttt{Opdr\_Dpor} задаёт happens-before на последовательности
+событий и обратимую гонку. Это классическая схема Фланагана--Годфруа:
+если более позднее событие зависимо от более раннего и между ними нет
+промежуточного happens-before, в точке более раннего события нужно
+рассмотреть альтернативу.
+
+\subsection{Source sets и wakeup trees}
+
+Теория \texttt{Opdr\_Source} определяет source set: множество процессов,
+из которого начинается хотя бы одно продолжение каждого класса. Множество
+всех разрешённых процессов всегда является source set.
+
+Теория задаёт wakeup tree. Лист покрывает любое продолжение. Узел покрывает
+продолжение, если его голова есть среди детей и хвост покрыт
+соответствующим поддеревом. Вставка последовательности и удаление спящих
+корней сохраняют нужные покрытия. Засев дерева добавляет корни, не теряя
+уже покрытых продолжений.
+
+\subsection{Поиск со sleep sets}
+
+Теория \texttt{Opdr\_Search} задаёт исчерпывающий поиск со sleep sets,
+ограниченный топливом. Из незавершённого состояния поиск перебирает
+процессы по порядку, исполняет разрешённый и не спящий процесс, обновляет
+sleep set и после возврата заносит процесс в sleep set родителя.
+
+Теория \texttt{Opdr\_Cover} доказывает покрытие. Для всякого максимального
+исполнения, длина которого не превосходит топлива, поиск встречает
+эквивалентное исполнение. Следствие для программ без переходов получает
+границу длины из оставшихся инструкций.
+
+\subsection{Source sets вместе со sleep sets}
+
+Теории \texttt{Opdr\_SourceSearch} и \texttt{Opdr\_SourceSleep} переносят
+покрытие на поиск по source sets и на совместный поиск. Когда sleep set
+пуст, условие оставшегося source set совпадает с обычным source set.
+Когда sleep set непуст, достаточно покрыть продолжения, которые sleep set
+ещё не отложил.
+
+\subsection{Wakeup trees и вставка гонок}
+
+Теория \texttt{Opdr\_WakeupSearch} показывает: открытое дерево, засеянное
+всеми разрешёнными процессами вне sleep set, исследует те же процессы, что
+и поиск со sleep sets. Поэтому такой поиск тоже покрывает классы
+Мазуркевича при ограниченной длине.
+
+Теория \texttt{Opdr\_DporSearch} задаёт поиск, который вставляет гонки в
+wakeup tree. Если каждая обратимая гонка имеет длину один, вставка
+оставляет детей открытыми, поиск совпадает с поиском со sleep sets и
+покрывает классы. Пример конфликтных записей показывает программу, на
+которой одних только пробуждённых процессов недостаточно для source set:
+нужен спящий процесс, уже представляющий отложенное продолжение.
+
+Теория \texttt{Opdr\_DporCover} разбирает обратимые гонки длины один и
+длины два. Гонка длины два оставляет частичное поддерево. Именно здесь
+важно не потерять разрешённый процесс, которого нет среди корней этого
+частичного дерева.
+
+\subsection{Рекурсивный инвариант}
+
+Теория \texttt{Opdr\_DporAux} собирает вспомогательные факты о частичных
+деревьях. Теория \texttt{Opdr\_DporRec} задаёт рекурсивный инвариант
+покрытия.
+
+Предикат \texttt{always\_terminates} означает: из каждого достижимого
+состояния есть максимальное продолжение. Одного ограничения длины
+недостаточно: состояние, из которого можно крутиться бесконечно и нельзя
+завершиться, удовлетворяет пустому ограничению длины и при этом не даёт
+максимального исполнения.
+
+\begin{lstlisting}
+definition always_terminates :: "program \<Rightarrow> state \<Rightarrow> bool" where
+  "always_terminates P s \<longleftrightarrow>
+     (\<forall>w s'. run P s w = Some s' \<longrightarrow> (\<exists>v. maximal_run P s' v))"
+\end{lstlisting}
+
+Если каждое достижимое состояние имеет максимальное продолжение, дерево
+открыто и каждое максимальное исполнение укладывается в топливо, открытое
+дерево удовлетворяет инварианту покрытия. Программа без переходов с
+ограниченными счётчиками команд удовлетворяет \texttt{always\_terminates}.
+Вставка одиночной гонки сохраняет инвариант готового дерева.
+
+Теорема \texttt{dpor\_search\_covers} утверждает покрытие поиска с
+вставкой гонок при тех же предположениях о максимальном исполнении и
+топливе.
+
+\subsection{Покрытие проверщика}
+
+Теория \texttt{Opdr\_CheckerCover} моделирует исправленный каркас.
+Перед обходом корней поиск возвращает в дерево каждый разрешённый процесс
+вне sleep set. После этого поиск следует тем же процессам, что и поиск со
+sleep sets, и покрывает каждый класс Мазуркевича, чьё максимальное
+исполнение укладывается в топливо.
+
+\begin{lstlisting}
+theorem cover_search_covers:
+  assumes fuel: "length w \<le> fuel"
+    and max: "maximal_run P s w"
+  shows "\<exists>w'. w' \<in> cover_search fuel P s \<and> trace_equiv P s w w'"
+\end{lstlisting}
+
+В формальной модели засеянный ребёнок является листом. Проверщик засевает
+пустого нелистового ребёнка, поэтому более длинная обратимая гонка может
+оставить там частичное дерево. Восстановление корней нужно именно для
+того, чтобы такое частичное дерево не отбросило разрешённое продолжение.
+
+\section{Модель TSO}
+
+Теория \texttt{Opdr\_Tso} добавляет FIFO-буфер каждого процесса. Запись
+попадает в локальный буфер. Чтение берёт последнее подходящее значение из
+буфера, а если его нет --- из памяти. Актор сброса записывает голову
+буфера в память. Барьер, CAS и захват требуют пустого буфера.
+Освобождение пустого буфера не требует и разрешено только владельцу.
+
+Теория \texttt{Opdr\_TsoIndependence} переносит независимость на акторы.
+Запись в буфер локальна. Чтение из своего буфера локально. Сброс ---
+глобальная запись переменной головы буфера.
+
+Теория \texttt{Opdr\_TsoTraces} строит трассы последовательностей акторов.
+Теории \texttt{Opdr\_TsoClocks} и \texttt{Opdr\_TsoClockChar} задают часы
+по правилу проверщика и доказывают характеристику happens-before.
+Актор сброса сначала сливает часы своего процесса, поэтому без правила
+сброса видимость и happens-before расходятся.
+
+Дальше повторяется тот же путь, что и для последовательной
+согласованности: sleep sets, поиск со sleep sets, покрытие, source sets,
+совместный поиск и wakeup trees. Соответствующие теории:
+\texttt{Opdr\_TsoSleep}, \texttt{Opdr\_TsoSearch}, \texttt{Opdr\_TsoCover},
+\texttt{Opdr\_TsoSource}, \texttt{Opdr\_TsoSourceSearch},
+\texttt{Opdr\_TsoSourceSleep}, \texttt{Opdr\_TsoWakeupSearch}.
+Теория \texttt{Opdr\_TsoExamples} содержит учебные исполнения TSO.
+
+Покрытие TSO тоже сформулировано через длину максимального исполнения и
+топливо. Следствия для программ без переходов сохранены.
+
+\section{Примеры и конкретные программы}
+
+Теория \texttt{Opdr\_Examples} содержит небольшие программы
+последовательной согласованности и проверяет на них шаги, независимость и
+исполнения.
+
+Теория \texttt{Opdr\_Spinlock} разбирает CAS-спинлок проверщика. Тело
+потока таково:
+\begin{lstlisting}
+definition spinlock_body :: "op list" where
+  "spinlock_body =
+     [Cas 0 0 1 0,
+      JumpIfZero 0 0,
+      Read 1 1,
+      WriteRegAdd 1 1 1,
+      WriteConst 0 0]"
+\end{lstlisting}
+
+Пока владелец держит блокировку, ожидающий поток может крутиться сколь
+угодно долго. Поэтому завершённые исполнения не ограничены никакой
+фиксированной длиной, и любой фиксированный \texttt{max\_steps}
+пропускает некоторые из них. Это доказано для всякого числа потоков не
+меньше двух. Для одного потока завершённое исполнение имеет длину пять.
+
+Инвариант спинлока держится на каждом достижимом состоянии: блокировку
+держит не более одного потока, а счётчик равен числу потоков, которые уже
+прочитали его и либо увеличили, либо завершились. Отсюда теорема:
+всякое завершённое исполнение $n$ потоков оставляет счётчик равным $n$.
+Случай двух потоков получается как следствие.
+
+Взаимная блокировка обобщена до цикла. Поток $p$ захватывает мьютекс
+$p$, затем мьютекс $(p+1) \bmod n$. После исполнения $[0..<n]$ ни один
+процесс не разрешён, и исполнение не завершено. Это доказано для всякого
+$n \ge 2$. Перекрёстный захват двух мьютексов --- частный случай.
+
+\section{Сводка теорий}
+
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Теория & Содержание \\
+\midrule
+\texttt{Opdr\_Language} & язык последовательной согласованности \\
+\texttt{Opdr\_Semantics} & состояние, шаг, отмена \\
+\texttt{Opdr\_Independence} & конфликт, независимость, ромб \\
+\texttt{Opdr\_Traces} & исполнения и эквивалентность Мазуркевича \\
+\texttt{Opdr\_Clocks} & часы и happens-before \\
+\texttt{Opdr\_Sleep} & sleep sets \\
+\texttt{Opdr\_Dpor} & happens-before событий и обратимые гонки \\
+\texttt{Opdr\_Source} & source sets и wakeup trees \\
+\texttt{Opdr\_Search} & поиск со sleep sets \\
+\texttt{Opdr\_Cover} & покрытие поиска со sleep sets \\
+\texttt{Opdr\_SourceSearch} & поиск по source sets \\
+\texttt{Opdr\_SourceSleep} & source sets вместе со sleep sets \\
+\texttt{Opdr\_WakeupSearch} & поиск по wakeup tree \\
+\texttt{Opdr\_DporSearch} & вставка гонок \\
+\texttt{Opdr\_DporCover} & обратимые гонки длины один и два \\
+\texttt{Opdr\_DporAux} & частичные деревья \\
+\texttt{Opdr\_DporRec} & рекурсивный инвариант покрытия \\
+\texttt{Opdr\_CheckerCover} & покрытие исправленного проверщика \\
+\texttt{Opdr\_Tso} & операционная модель TSO \\
+\texttt{Opdr\_TsoIndependence} & независимость акторов TSO \\
+\texttt{Opdr\_TsoTraces} & трассы TSO \\
+\texttt{Opdr\_TsoClocks} & часы TSO \\
+\texttt{Opdr\_TsoClockChar} & характеристика часов TSO \\
+\texttt{Opdr\_TsoSleep} & sleep sets TSO \\
+\texttt{Opdr\_TsoSearch} & поиск со sleep sets для TSO \\
+\texttt{Opdr\_TsoCover} & покрытие TSO \\
+\texttt{Opdr\_TsoSource} & source sets TSO \\
+\texttt{Opdr\_TsoSourceSearch} & поиск по source sets TSO \\
+\texttt{Opdr\_TsoSourceSleep} & совместный поиск TSO \\
+\texttt{Opdr\_TsoWakeupSearch} & wakeup trees TSO \\
+\texttt{Opdr\_TsoExamples} & примеры TSO \\
+\texttt{Opdr\_Examples} & примеры последовательной согласованности \\
+\texttt{Opdr\_Spinlock} & спинлок, предел глубины, цикл мьютексов \\
+\texttt{Opdr\_Export} & исполнимые предикаты и выгрузка в OCaml \\
+\bottomrule
+\end{tabularx}
+
+\section{Выгрузка в OCaml и сверка с Rust}
+
+\subsection{Что выгружается}
+
+Теория \texttt{Opdr\_Export} готовит исполнимые предикаты и выгружает
+семантику командой \texttt{export\_code}. Предикат \texttt{terminal}
+квантифицирует по всем натуральным идентификаторам, поэтому для исполнения
+введён конечный вариант \texttt{terminal\_exec}. Доказано, что он
+совпадает с отсутствием разрешённых процессов: разрешённым может быть
+только процесс с номером меньше \texttt{n\_procs}.
+
+Выгружаются шаг, исполнение списка, разрешённость, начальное состояние,
+конфликт операций, шаг TSO, учебные программы и конструктор программы
+\texttt{mk\_program}. Сгенерированный модуль лежит в
+\texttt{ocaml/opdr\_export.ml}.
+
+Выгрузка не включает сам поиск со sleep sets и wakeup trees. Эти функции
+возвращают множества списков, а для прямой сверки семантики достаточно
+шага. Исчерпывающий обход поверх выгруженного шага служит эталоном
+достижимых исходов.
+
+\subsection{Как устроена сверка}
+
+Драйвер \texttt{ocaml/driver.ml} перебирает все чередования до той же
+границы глубины, что и проверщик, и печатает число завершённых трасс,
+нарушений инварианта, взаимных блокировок и отсечений по границе.
+Проверщик печатает те же сведения по ключу \texttt{--outcomes}.
+Скрипт \texttt{ocaml/compare\_obs.py} сравнивает множества завершённых
+наблюдений: память и регистры.
+
+Сборка и сверка:
+\begin{lstlisting}
+make -C ocaml compare
+\end{lstlisting}
+
+\subsection{Что совпало}
+
+На всех контрольных программах множества завершённых наблюдений совпали.
+Совпало и наличие нарушения либо взаимной блокировки.
+
+\begin{tabularx}{\textwidth}{@{}lcc@{}}
+\toprule
+Программа & Наблюдения & Нарушение или блокировка \\
+\midrule
+гоночный инкремент & совпали & оба находят нарушение \\
+инкремент под мьютексом & совпали & нарушения нет \\
+перекрёстный захват & совпали & оба находят блокировку \\
+освобождение без владения & совпали & оба находят блокировку \\
+спинлок двух потоков & совпали & нарушения нет \\
+store buffering, SC & совпали & нарушения нет \\
+store buffering, TSO & совпали & оба находят оба нуля \\
+пересылка своего буфера & совпали & нарушения нет \\
+передача сообщения, TSO & совпали & нарушения нет \\
+частичное wakeup tree & совпали & нарушения нет \\
+\bottomrule
+\end{tabularx}
+
+Совпадение наблюдений означает, что операционный шаг Rust и выгруженный
+шаг Isabelle на этих программах приводят к одним и тем же завершённым
+состояниям. Расхождение здесь было бы недочётом одной из сторон.
+
+\subsection{Какие отличия не являются недочётом}
+
+Число трасс различается. Драйвер OCaml перечисляет каждое чередование.
+Проверщик отсекает sleep sets и wakeup trees, поэтому исследует меньше
+трасс. На гоночном инкременте исчерпывающий обход видит 6 завершённых
+трасс, проверщик --- 4. На store buffering TSO исчерпывающий обход видит
+80 трасс, проверщик --- 4. На программе частичного wakeup tree
+исчерпывающий обход видит 1680 трасс, проверщик --- 99.
+
+Число нарушений тоже различается по той же причине: исчерпывающий обход
+считает каждую линейную последовательность, проверщик --- только
+исследованные представители. Наличие нарушения при этом совпадает.
+
+На перекрёстном захвате исчерпывающий обход видит две трассы взаимной
+блокировки, проверщик --- одну. Эти две трассы отличаются только порядком
+двух независимых первых захватов и приводят в одно состояние. Один
+представитель достаточен.
+
+На спинлоке оба обхода в пределах границы не находят нарушения счётчика.
+Число отсечений различается, потому что исчерпывающий обход доходит до
+границы на гораздо большем числе путей. Формально завершённые исполнения
+спинлока неограничены, поэтому любая фиксированная граница неполна. Это
+известное ограничение проверщика, а не расхождение шага.
+
+\subsection{Какие отличия остаются вне этой сверки}
+
+Сверка сравнивает семантику шага и достижимые завершённые наблюдения.
+Она не сравнивает буквально Optimal-DPOR с учебным проверщиком.
+Формальное happens-before следует конфликту шагов, а фильтр гонок
+проверщика отбрасывает пары с освобождением. Это различие моделей, и его
+нужно читать отдельно от совпадения наблюдений.
+
+Покрытие формального поиска доказано для каркаса с восстановлением
+корней. Число трасс проверщика на контрольных программах согласуется с
+тем, что поиск не обязан перечислять все линейные последовательности.
+Полнота относительно классов Мазуркевича --- предмет теорем Isabelle, а
+не этой численной сверки.
+
+\section{Как воспроизвести}
+
+\begin{enumerate}[leftmargin=1.4em]
+  \item Собрать формальную сессию: \texttt{isabelle build -D formal}.
+  \item Собрать документ: \texttt{make -C docs/isabelle}.
+  \item Сверить семантику: \texttt{make -C ocaml compare}.
+  \item Проверить проверщик: \texttt{cargo test}.
+\end{enumerate}
+
+Нарратив этого документа набран Charis SIL. Фрагменты Isabelle набраны
+Minion Pro. Символы Isabelle, которых нет в Minion Pro, набираются
+математическим шрифтом документа.
+
+\end{document}

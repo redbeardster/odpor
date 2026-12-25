@@ -412,11 +412,13 @@ theorem conflict_writes_dpor_covers:
   shows "\<exists>w'. w' \<in> dpor_search 2 prog_conflict_writes initial_state \<and>
       trace_equiv prog_conflict_writes initial_state w w'"
 proof -
-  have fuel: "rem_steps prog_conflict_writes initial_state \<le> 2"
-    using conflict_writes_rem_steps by simp
+  obtain sf where run: "run prog_conflict_writes initial_state w = Some sf"
+    using max by (auto simp: maximal_run_def)
+  have "length w \<le> rem_steps prog_conflict_writes initial_state"
+    by (rule jump_free_run_bounded[OF conflict_writes_jump_free run conflict_writes_pc_bound])
+  then have len: "length w \<le> 2" using conflict_writes_rem_steps by simp
   show ?thesis
-    by (rule dpor_search_covers_singleton[OF conflict_writes_jump_free
-          conflict_writes_pc_bound conflict_writes_singleton_races fuel max])
+    by (rule dpor_search_covers_singleton[OF conflict_writes_singleton_races len max])
 qed
 
 definition prog_len2_race :: program where

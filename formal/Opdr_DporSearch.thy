@@ -13,7 +13,7 @@ text \<open>
   reversal leaves a partial child tree.
   When every race reversal of the program has length one, the race-inserting
   search coincides with sleep-set search and therefore covers every
-  Mazurkiewicz class of a jump-free program.
+  Mazurkiewicz class whose maximal run fits in the fuel.
 \<close>
 
 definition sleep_postponed :: "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> pid list \<Rightarrow> bool" where
@@ -1605,10 +1605,8 @@ next
 qed
 
 theorem dpor_search_covers_singleton:
-  assumes jf: "jump_free P"
-    and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
-    and sing: "singleton_races P"
-    and fuel: "rem_steps P s \<le> fuel"
+  assumes sing: "singleton_races P"
+    and fuel: "length w \<le> fuel"
     and max: "maximal_run P s w"
   shows "\<exists>w'. w' \<in> dpor_search fuel P s \<and> trace_equiv P s w w'"
 proof -
@@ -1617,7 +1615,7 @@ proof -
   have eq: "fst (dpor_explore fuel P s {} wt_empty [] clock0) = sleep_explore fuel P s {}"
     by (rule dpor_explore_eq_sleep[OF wt_empty_open sing rep])
   have "\<exists>w'. w' \<in> sleep_explore fuel P s {} \<and> trace_equiv P s w w'"
-    by (rule sleep_explore_covers[OF jf pc fuel max])
+    by (rule sleep_explore_covers[OF max fuel])
   then obtain w' where mem: "w' \<in> sleep_explore fuel P s {}" and eqv: "trace_equiv P s w w'"
     by blast
   have "w' \<in> dpor_search fuel P s"

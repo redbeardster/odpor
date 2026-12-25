@@ -1,0 +1,36 @@
+CASE racy_increment traces=4 bugs=2 deadlocks=0 pruned=0
+BUG racy_increment mem=[1] regs=[[0], [0]] trace=[(0, Instruction(Read { var: 0, reg: 0 })), (1, Instruction(Read { var: 0, reg: 0 })), (0, Instruction(WriteRegAdd { var: 0, reg: 0, delta: 1 })), (1, Instruction(WriteRegAdd { var: 0, reg: 0, delta: 1 }))]
+BUG racy_increment mem=[1] regs=[[0], [0]] trace=[(0, Instruction(Read { var: 0, reg: 0 })), (1, Instruction(Read { var: 0, reg: 0 })), (1, Instruction(WriteRegAdd { var: 0, reg: 0, delta: 1 })), (0, Instruction(WriteRegAdd { var: 0, reg: 0, delta: 1 }))]
+OBS racy_increment mem=[1] regs=[[0], [0]]
+OBS racy_increment mem=[2] regs=[[0], [1]]
+OBS racy_increment mem=[2] regs=[[1], [0]]
+CASE mutex_increment traces=2 bugs=0 deadlocks=0 pruned=0
+OBS mutex_increment mem=[2] regs=[[0], [1]]
+OBS mutex_increment mem=[2] regs=[[1], [0]]
+CASE mutex_deadlock traces=2 bugs=0 deadlocks=1 pruned=0
+DEADLOCK mutex_deadlock trace=[(0, Instruction(Lock { mutex: 0 })), (1, Instruction(Lock { mutex: 1 }))]
+OBS mutex_deadlock mem=[] regs=[[], []]
+CASE unlock_requires_owner traces=0 bugs=0 deadlocks=1 pruned=0
+DEADLOCK unlock_requires_owner trace=[(0, Instruction(Lock { mutex: 0 })), (0, Instruction(Unlock { mutex: 0 }))]
+CASE spinlock traces=12 bugs=0 deadlocks=0 pruned=14
+OBS spinlock mem=[0, 2] regs=[[1, 0], [1, 1]]
+OBS spinlock mem=[0, 2] regs=[[1, 1], [1, 0]]
+CASE store_buffering_sc traces=3 bugs=0 deadlocks=0 pruned=0
+OBS store_buffering_sc mem=[1, 1] regs=[[0], [1]]
+OBS store_buffering_sc mem=[1, 1] regs=[[1], [0]]
+OBS store_buffering_sc mem=[1, 1] regs=[[1], [1]]
+CASE store_buffering_tso traces=4 bugs=1 deadlocks=0 pruned=0
+BUG store_buffering_tso mem=[1, 1] regs=[[0], [0]] trace=[(0, Instruction(WriteConst { var: 0, val: 1 })), (0, Instruction(Read { var: 1, reg: 0 })), (1, Instruction(WriteConst { var: 1, val: 1 })), (1, Instruction(Read { var: 0, reg: 0 })), (2, FlushBuffer), (3, FlushBuffer)]
+OBS store_buffering_tso mem=[1, 1] regs=[[0], [0]]
+OBS store_buffering_tso mem=[1, 1] regs=[[0], [1]]
+OBS store_buffering_tso mem=[1, 1] regs=[[1], [0]]
+OBS store_buffering_tso mem=[1, 1] regs=[[1], [1]]
+CASE tso_forward traces=1 bugs=0 deadlocks=0 pruned=0
+OBS tso_forward mem=[1] regs=[[1]]
+CASE tso_message traces=3 bugs=0 deadlocks=0 pruned=0
+OBS tso_message mem=[1, 1] regs=[[0, 0], [0, 0]]
+OBS tso_message mem=[1, 1] regs=[[0, 0], [0, 1]]
+OBS tso_message mem=[1, 1] regs=[[0, 0], [1, 1]]
+CASE partial_wakeup traces=99 bugs=0 deadlocks=0 pruned=0
+OBS partial_wakeup mem=[1, 1] regs=[[1, 0], [1, 0], [1, 0]]
+OBS partial_wakeup mem=[1, 1] regs=[[1, 0], [1, 1], [1, 0]]

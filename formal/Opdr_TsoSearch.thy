@@ -3,7 +3,7 @@ theory Opdr_TsoSearch
 begin
 
 text \<open>
-  Depth-first search with sleep sets for jump-free TSO programs.
+  Depth-first search with sleep sets for TSO programs.
   Actors are processes followed by flush actors, matching the checker.
   Fuel is bounded by twice the remaining instructions plus the current
   buffer size: a process step consumes one instruction, a write also
