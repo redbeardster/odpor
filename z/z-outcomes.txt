@@ -1,0 +1,33 @@
+CASE racy_increment traces=6 bugs=4 deadlocks=0 pruned=0
+BUG racy_increment mem=[1] regs=[0;0]
+OBS racy_increment mem=[1] regs=[0;0]
+OBS racy_increment mem=[2] regs=[0;1]
+OBS racy_increment mem=[2] regs=[1;0]
+CASE mutex_increment traces=2 bugs=0 deadlocks=0 pruned=0
+OBS mutex_increment mem=[2] regs=[0;1]
+OBS mutex_increment mem=[2] regs=[1;0]
+CASE mutex_deadlock traces=4 bugs=0 deadlocks=2 pruned=0
+OBS mutex_deadlock mem=[] regs=[;]
+CASE unlock_requires_owner traces=0 bugs=0 deadlocks=1 pruned=0
+CASE spinlock traces=2002 bugs=0 deadlocks=0 pruned=8070
+OBS spinlock mem=[0,2] regs=[1,0;1,1]
+OBS spinlock mem=[0,2] regs=[1,1;1,0]
+CASE store_buffering_sc traces=6 bugs=0 deadlocks=0 pruned=0
+OBS store_buffering_sc mem=[1,1] regs=[0;1]
+OBS store_buffering_sc mem=[1,1] regs=[1;0]
+OBS store_buffering_sc mem=[1,1] regs=[1;1]
+CASE store_buffering_tso traces=80 bugs=18 deadlocks=0 pruned=0
+BUG store_buffering_tso mem=[1,1] regs=[0;0]
+OBS store_buffering_tso mem=[1,1] regs=[0;0]
+OBS store_buffering_tso mem=[1,1] regs=[0;1]
+OBS store_buffering_tso mem=[1,1] regs=[1;0]
+OBS store_buffering_tso mem=[1,1] regs=[1;1]
+CASE tso_forward traces=2 bugs=0 deadlocks=0 pruned=0
+OBS tso_forward mem=[1] regs=[1]
+CASE tso_message traces=30 bugs=0 deadlocks=0 pruned=0
+OBS tso_message mem=[1,1] regs=[0,0;0,0]
+OBS tso_message mem=[1,1] regs=[0,0;0,1]
+OBS tso_message mem=[1,1] regs=[0,0;1,1]
+CASE partial_wakeup traces=1680 bugs=0 deadlocks=0 pruned=0
+OBS partial_wakeup mem=[1,1] regs=[1,0;1,0;1,0]
+OBS partial_wakeup mem=[1,1] regs=[1,0;1,1;1,0]

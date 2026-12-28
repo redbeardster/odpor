@@ -1,12 +1,20 @@
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::env;
+use std::fmt;
 use std::fs;
+use std::process;
+
+use num_bigint::BigInt;
 
 type Pid = usize;
 type Var = usize;
 type MutexId = usize;
 type Reg = usize;
-type Val = i32;
+type Val = BigInt;
+
+fn v(n: i64) -> Val {
+    Val::from(n)
+}
 type VectorClock = Vec<usize>;
 type BugTrace = (Vec<(Pid, StepAction)>, Vec<Val>, Vec<Vec<Val>>);
 
@@ -16,7 +24,7 @@ enum MemoryModel {
     Tso,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 #[allow(dead_code)]
 enum Op {
     Read {
@@ -51,7 +59,7 @@ enum Op {
     Fence,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum StepAction {
     Instruction(Op),
     FlushBuffer,
@@ -71,23 +79,23 @@ impl StepAction {
         model: MemoryModel,
         buffer_head_var: Option<Var>,
     ) -> (Resource, Option<usize>) {
-        match *self {
+        match self {
             StepAction::FlushBuffer => {
                 let v = buffer_head_var.expect("FlushBuffer called on empty buffer");
                 (Resource::Memory(v), Some(v))
             }
             StepAction::Instruction(op) => match op {
-                Op::Read { var, .. } => (Resource::Memory(var), Some(var)),
+                Op::Read { var, .. } => (Resource::Memory(*var), Some(*var)),
                 Op::WriteConst { var, .. } | Op::WriteRegAdd { var, .. } => {
                     if model == MemoryModel::Tso {
                         (Resource::Local, None)
                     } else {
-                        (Resource::Memory(var), Some(var))
+                        (Resource::Memory(*var), Some(*var))
                     }
                 }
-                Op::Cas { var, .. } => (Resource::Memory(var), Some(var)),
+                Op::Cas { var, .. } => (Resource::Memory(*var), Some(*var)),
                 Op::Lock { mutex } | Op::Unlock { mutex } => {
-                    (Resource::Mutex(mutex), Some(num_vars + mutex))
+                    (Resource::Mutex(*mutex), Some(num_vars + *mutex))
                 }
                 Op::JumpIfZero { .. } | Op::Fence => (Resource::Local, None),
             },
@@ -95,7 +103,7 @@ impl StepAction {
     }
 
     fn is_global_write(&self, model: MemoryModel) -> bool {
-        match *self {
+        match self {
             StepAction::FlushBuffer => true,
             StepAction::Instruction(op) => match op {
                 Op::WriteConst { .. } | Op::WriteRegAdd { .. } => {
@@ -109,8 +117,8 @@ impl StepAction {
 }
 
 fn dependent(
-    a1: StepAction,
-    a2: StepAction,
+    a1: &StepAction,
+    a2: &StepAction,
     num_vars: usize,
     model: MemoryModel,
     v1: Option<Var>,
@@ -126,8 +134,8 @@ fn dependent(
 
 #[allow(clippy::too_many_arguments)]
 fn is_race_conflict(
-    a1: StepAction,
-    a2: StepAction,
+    a1: &StepAction,
+    a2: &StepAction,
     num_vars: usize,
     model: MemoryModel,
     v1: Option<Var>,
@@ -138,15 +146,7 @@ fn is_race_conflict(
     if local1 || local2 {
         return false;
     }
-    match (a1, a2) {
-        (
-            StepAction::Instruction(Op::Lock { mutex: m1 }),
-            StepAction::Instruction(Op::Lock { mutex: m2 }),
-        ) => m1 == m2,
-        (StepAction::Instruction(Op::Unlock { .. }), _)
-        | (_, StepAction::Instruction(Op::Unlock { .. })) => false,
-        _ => dependent(a1, a2, num_vars, model, v1, v2),
-    }
+    dependent(a1, a2, num_vars, model, v1, v2)
 }
 
 struct DotTracer {
@@ -194,13 +194,42 @@ impl DotTracer {
         }
     }
 
-    fn export(&self, filename: &str) {
+    fn export(&self, filename: &str) -> std::io::Result<()> {
         if self.enabled {
             let content = format!(
                 "digraph ODPOR {{\n  rankdir=TB;\n{}\n}}\n",
                 self.lines.join("\n")
             );
-            let _ = fs::write(filename, content);
+            fs::write(filename, content)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CheckError {
+    IllFormed {
+        process: usize,
+        pc: usize,
+        reason: String,
+    },
+    Io(String),
+    Input(String),
+}
+
+impl fmt::Display for CheckError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CheckError::IllFormed {
+                process,
+                pc,
+                reason,
+            } => write!(
+                f,
+                "некорректная программа: поток {process}, шаг {pc}: {reason}"
+            ),
+            CheckError::Io(reason) => write!(f, "не удалось записать граф поиска: {reason}"),
+            CheckError::Input(reason) => write!(f, "{reason}"),
         }
     }
 }
@@ -250,6 +279,7 @@ struct Event {
     vc: VectorClock,
 }
 
+#[derive(Clone)]
 enum UndoInfo {
     None,
     PcOnly {
@@ -284,6 +314,41 @@ enum UndoInfo {
         mutex: MutexId,
         old_owner: Option<Pid>,
     },
+}
+
+struct SearchResume {
+    p: Pid,
+    undo: UndoInfo,
+    old_proc_vc: VectorClock,
+    res_idx: Option<usize>,
+    old_write_vc: Option<VectorClock>,
+    old_read_vc: Option<VectorClock>,
+}
+
+struct SearchFrame {
+    node_id: usize,
+    sleep: HashSet<Pid>,
+    w: WakeupTree,
+    enabled: Vec<Pid>,
+    processed: HashSet<Pid>,
+    pending_races: Vec<(usize, Vec<Pid>)>,
+    entered: bool,
+    resume: Option<SearchResume>,
+}
+
+impl SearchFrame {
+    fn new(node_id: usize, sleep: HashSet<Pid>, w: WakeupTree) -> Self {
+        Self {
+            node_id,
+            sleep,
+            w,
+            enabled: Vec::new(),
+            processed: HashSet::new(),
+            pending_races: Vec::new(),
+            entered: false,
+            resume: None,
+        }
+    }
 }
 
 struct ModelChecker<F> {
@@ -334,7 +399,74 @@ where
         }
     }
 
-    fn run(&mut self, dot_file: Option<&str>) {
+    fn op_well_formed(&self, op: &Op) -> bool {
+        match op {
+            Op::Read { var, reg }
+            | Op::WriteRegAdd { var, reg, .. }
+            | Op::Cas {
+                var,
+                success_reg: reg,
+                ..
+            } => *var < self.num_vars && *reg < self.num_regs,
+            Op::WriteConst { var, .. } => *var < self.num_vars,
+            Op::Lock { mutex } | Op::Unlock { mutex } => *mutex < self.num_mutexes,
+            Op::JumpIfZero { reg, .. } => *reg < self.num_regs,
+            Op::Fence => true,
+        }
+    }
+
+    fn ill_formed_reason(&self, op: &Op) -> Option<String> {
+        match op {
+            Op::Read { var, reg } | Op::WriteRegAdd { var, reg, .. } => {
+                if *var >= self.num_vars {
+                    Some(format!("переменная {var} вне диапазона 0..{}", self.num_vars))
+                } else if *reg >= self.num_regs {
+                    Some(format!("регистр {reg} вне диапазона 0..{}", self.num_regs))
+                } else {
+                    None
+                }
+            }
+            Op::WriteConst { var, .. } => (*var >= self.num_vars)
+                .then(|| format!("переменная {var} вне диапазона 0..{}", self.num_vars)),
+            Op::Cas {
+                var, success_reg, ..
+            } => {
+                if *var >= self.num_vars {
+                    Some(format!("переменная {var} вне диапазона 0..{}", self.num_vars))
+                } else if *success_reg >= self.num_regs {
+                    Some(format!(
+                        "регистр {success_reg} вне диапазона 0..{}",
+                        self.num_regs
+                    ))
+                } else {
+                    None
+                }
+            }
+            Op::Lock { mutex } | Op::Unlock { mutex } => (*mutex >= self.num_mutexes)
+                .then(|| format!("мьютекс {mutex} вне диапазона 0..{}", self.num_mutexes)),
+            Op::JumpIfZero { reg, .. } => (*reg >= self.num_regs)
+                .then(|| format!("регистр {reg} вне диапазона 0..{}", self.num_regs)),
+            Op::Fence => None,
+        }
+    }
+
+    fn validate_program(&self) -> Result<(), CheckError> {
+        for (process, code) in self.program.iter().enumerate() {
+            for (pc, op) in code.iter().cloned().enumerate() {
+                if let Some(reason) = self.ill_formed_reason(&op) {
+                    return Err(CheckError::IllFormed {
+                        process,
+                        pc,
+                        reason,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn try_run(&mut self, dot_file: Option<&str>) -> Result<(), CheckError> {
+        self.validate_program()?;
         let real_procs = self.program.len();
         let total_actors = if self.model == MemoryModel::Tso {
             real_procs * 2
@@ -349,8 +481,8 @@ where
             root_id,
             &mut Vec::new(),
             &mut vec![0; real_procs],
-            &mut vec![0; self.num_vars],
-            &mut vec![vec![0; self.num_regs]; real_procs],
+            &mut vec![v(0); self.num_vars],
+            &mut vec![vec![v(0); self.num_regs]; real_procs],
             &mut vec![None; self.num_mutexes],
             &mut vec![VecDeque::new(); real_procs],
             &mut vec![vec![0; total_actors]; total_actors],
@@ -358,11 +490,14 @@ where
             &mut vec![vec![0; total_actors]; total_resources],
             HashSet::new(),
             WakeupTree::default(),
-        );
+        )?;
 
         if let Some(path) = dot_file {
-            self.tracer.export(path);
+            self.tracer
+                .export(path)
+                .map_err(|err| CheckError::Io(err.to_string()))?;
         }
+        Ok(())
     }
 
     fn actor_action(
@@ -375,7 +510,7 @@ where
         if actor < real_procs {
             self.program[actor]
                 .get(pc[actor])
-                .map(|&op| (StepAction::Instruction(op), None))
+                .map(|op| (StepAction::Instruction(op.clone()), None))
         } else {
             let owner = actor - real_procs;
             store_buffers[owner]
@@ -400,14 +535,18 @@ where
         (0..total_actors)
             .filter(|&actor| {
                 if actor < real_procs {
-                    if let Some(&op) = self.program[actor].get(pc[actor]) {
-                        match op {
-                            Op::Lock { mutex } => {
-                                mutex_owners[mutex].is_none() && store_buffers[actor].is_empty()
+                    if let Some(op) = self.program[actor].get(pc[actor]) {
+                        if !self.op_well_formed(op) {
+                            false
+                        } else {
+                            match *op {
+                                Op::Lock { mutex } => {
+                                    mutex_owners[mutex].is_none() && store_buffers[actor].is_empty()
+                                }
+                                Op::Unlock { mutex } => mutex_owners[mutex] == Some(actor),
+                                Op::Cas { .. } | Op::Fence => store_buffers[actor].is_empty(),
+                                _ => true,
                             }
-                            Op::Unlock { mutex } => mutex_owners[mutex] == Some(actor),
-                            Op::Cas { .. } | Op::Fence => store_buffers[actor].is_empty(),
-                            _ => true,
                         }
                     } else {
                         false
@@ -423,7 +562,7 @@ where
     fn update_sleep(
         &self,
         sleep: &HashSet<Pid>,
-        executed_action: StepAction,
+        executed_action: &StepAction,
         executed_var: Option<Var>,
         executed_local: bool,
         pc: &[usize],
@@ -434,12 +573,12 @@ where
             .copied()
             .filter(|&q| {
                 if let Some((q_action, q_var)) = self.actor_action(q, pc, store_buffers) {
-                    let q_local = self.is_local_read(q, q_action, store_buffers);
+                    let q_local = self.is_local_read(q, &q_action, store_buffers);
                     if q_local || executed_local {
                         true
                     } else {
                         !dependent(
-                            q_action,
+                            &q_action,
                             executed_action,
                             self.num_vars,
                             self.model,
@@ -470,17 +609,17 @@ where
         store_buffers: &[VecDeque<(Var, Val)>],
     ) -> Val {
         if self.model == MemoryModel::Tso
-            && let Some(&(_, val)) = store_buffers[pid].iter().rev().find(|&&(v, _)| v == var)
+            && let Some((_, val)) = store_buffers[pid].iter().rev().find(|(v, _)| *v == var)
         {
-            return val;
+            return val.clone();
         }
-        memory[var]
+        memory[var].clone()
     }
 
     fn is_local_read(
         &self,
         actor: Pid,
-        action: StepAction,
+        action: &StepAction,
         store_buffers: &[VecDeque<(Var, Val)>],
     ) -> bool {
         if self.model != MemoryModel::Tso || actor >= self.program.len() {
@@ -488,7 +627,7 @@ where
         }
         match action {
             StepAction::Instruction(Op::Read { var, .. }) => {
-                store_buffers[actor].iter().any(|&(v, _)| v == var)
+                store_buffers[actor].iter().any(|&(v, _)| v == *var)
             }
             _ => false,
         }
@@ -498,62 +637,62 @@ where
     fn apply_step(
         &self,
         actor: Pid,
-        action: StepAction,
+        action: &StepAction,
         pc: &mut [usize],
         memory: &mut [Val],
         regs: &mut [Vec<Val>],
         mutex_owners: &mut [Option<Pid>],
         store_buffers: &mut [VecDeque<(Var, Val)>],
-    ) -> UndoInfo {
+    ) -> Result<UndoInfo, CheckError> {
         let real_procs = self.program.len();
         match action {
             StepAction::FlushBuffer => {
                 let owner = actor - real_procs;
                 let (var, val) = store_buffers[owner].pop_front().unwrap();
-                let old_mem = memory[var];
+                let old_mem = memory[var].clone();
                 memory[var] = val;
-                UndoInfo::BufferPop { var, val: old_mem }
+                Ok(UndoInfo::BufferPop { var, val: old_mem })
             }
             StepAction::Instruction(op) => {
                 let old_pc = pc[actor];
                 pc[actor] += 1;
                 match op {
                     Op::Read { var, reg } => {
-                        let old_val = regs[actor][reg];
-                        regs[actor][reg] = self.read_mem(actor, var, memory, store_buffers);
-                        UndoInfo::Reg {
+                        let old_val = regs[actor][*reg].clone();
+                        regs[actor][*reg] = self.read_mem(actor, *var, memory, store_buffers);
+                        Ok(UndoInfo::Reg {
                             old_pc,
-                            reg,
+                            reg: *reg,
                             old_val,
-                        }
+                        })
                     }
                     Op::WriteConst { var, val } => {
                         if self.model == MemoryModel::Tso {
-                            store_buffers[actor].push_back((var, val));
-                            UndoInfo::BufferPush { old_pc }
+                            store_buffers[actor].push_back((*var, val.clone()));
+                            Ok(UndoInfo::BufferPush { old_pc })
                         } else {
-                            let old_val = memory[var];
-                            memory[var] = val;
-                            UndoInfo::Mem {
+                            let old_val = memory[*var].clone();
+                            memory[*var] = val.clone();
+                            Ok(UndoInfo::Mem {
                                 old_pc,
-                                var,
+                                var: *var,
                                 old_val,
-                            }
+                            })
                         }
                     }
                     Op::WriteRegAdd { var, reg, delta } => {
-                        let new_val = regs[actor][reg] + delta;
+                        let new_val = &regs[actor][*reg] + delta;
                         if self.model == MemoryModel::Tso {
-                            store_buffers[actor].push_back((var, new_val));
-                            UndoInfo::BufferPush { old_pc }
+                            store_buffers[actor].push_back((*var, new_val));
+                            Ok(UndoInfo::BufferPush { old_pc })
                         } else {
-                            let old_val = memory[var];
-                            memory[var] = new_val;
-                            UndoInfo::Mem {
+                            let old_val = memory[*var].clone();
+                            memory[*var] = new_val;
+                            Ok(UndoInfo::Mem {
                                 old_pc,
-                                var,
+                                var: *var,
                                 old_val,
-                            }
+                            })
                         }
                     }
                     Op::Cas {
@@ -562,47 +701,47 @@ where
                         new_val,
                         success_reg,
                     } => {
-                        let old_mem = memory[var];
-                        let old_reg = regs[actor][success_reg];
-                        if memory[var] == expected {
-                            memory[var] = new_val;
-                            regs[actor][success_reg] = 1;
+                        let old_mem = memory[*var].clone();
+                        let old_reg = regs[actor][*success_reg].clone();
+                        if memory[*var] == *expected {
+                            memory[*var] = new_val.clone();
+                            regs[actor][*success_reg] = v(1);
                         } else {
-                            regs[actor][success_reg] = 0;
+                            regs[actor][*success_reg] = v(0);
                         }
-                        UndoInfo::Cas {
+                        Ok(UndoInfo::Cas {
                             old_pc,
-                            var,
+                            var: *var,
                             old_mem,
-                            reg: success_reg,
+                            reg: *success_reg,
                             old_reg,
-                        }
+                        })
                     }
                     Op::Lock { mutex } => {
-                        let old_owner = mutex_owners[mutex];
-                        mutex_owners[mutex] = Some(actor);
-                        UndoInfo::Mutex {
+                        let old_owner = mutex_owners[*mutex];
+                        mutex_owners[*mutex] = Some(actor);
+                        Ok(UndoInfo::Mutex {
                             old_pc,
-                            mutex,
+                            mutex: *mutex,
                             old_owner,
-                        }
+                        })
                     }
                     Op::Unlock { mutex } => {
-                        let old_owner = mutex_owners[mutex];
-                        mutex_owners[mutex] = None;
-                        UndoInfo::Mutex {
+                        let old_owner = mutex_owners[*mutex];
+                        mutex_owners[*mutex] = None;
+                        Ok(UndoInfo::Mutex {
                             old_pc,
-                            mutex,
+                            mutex: *mutex,
                             old_owner,
-                        }
+                        })
                     }
                     Op::JumpIfZero { reg, target_pc } => {
-                        if regs[actor][reg] == 0 {
-                            pc[actor] = target_pc;
+                        if regs[actor][*reg] == v(0) {
+                            pc[actor] = *target_pc;
                         }
-                        UndoInfo::PcOnly { old_pc }
+                        Ok(UndoInfo::PcOnly { old_pc })
                     }
-                    Op::Fence => UndoInfo::None,
+                    Op::Fence => Ok(UndoInfo::None),
                 }
             }
         }
@@ -611,7 +750,7 @@ where
     fn undo_step(
         &self,
         actor: Pid,
-        undo: UndoInfo,
+        undo: &UndoInfo,
         pc: &mut [usize],
         memory: &mut [Val],
         regs: &mut [Vec<Val>],
@@ -621,32 +760,32 @@ where
         let real_procs = self.program.len();
         match undo {
             UndoInfo::None => pc[actor] -= 1,
-            UndoInfo::PcOnly { old_pc } => pc[actor] = old_pc,
+            UndoInfo::PcOnly { old_pc } => pc[actor] = *old_pc,
             UndoInfo::Reg {
                 old_pc,
                 reg,
                 old_val,
             } => {
-                pc[actor] = old_pc;
-                regs[actor][reg] = old_val;
+                pc[actor] = *old_pc;
+                regs[actor][*reg] = old_val.clone();
             }
             UndoInfo::Mem {
                 old_pc,
                 var,
                 old_val,
             } => {
-                pc[actor] = old_pc;
-                memory[var] = old_val;
+                pc[actor] = *old_pc;
+                memory[*var] = old_val.clone();
             }
             UndoInfo::BufferPush { old_pc } => {
-                pc[actor] = old_pc;
+                pc[actor] = *old_pc;
                 store_buffers[actor].pop_back();
             }
             UndoInfo::BufferPop { var, val: old_mem } => {
                 let owner = actor - real_procs;
-                let flushed_val = memory[var];
-                memory[var] = old_mem;
-                store_buffers[owner].push_front((var, flushed_val));
+                let flushed_val = memory[*var].clone();
+                memory[*var] = old_mem.clone();
+                store_buffers[owner].push_front((*var, flushed_val));
             }
             UndoInfo::Cas {
                 old_pc,
@@ -655,17 +794,17 @@ where
                 reg,
                 old_reg,
             } => {
-                pc[actor] = old_pc;
-                memory[var] = old_mem;
-                regs[actor][reg] = old_reg;
+                pc[actor] = *old_pc;
+                memory[*var] = old_mem.clone();
+                regs[actor][*reg] = old_reg.clone();
             }
             UndoInfo::Mutex {
                 old_pc,
                 mutex,
                 old_owner,
             } => {
-                pc[actor] = old_pc;
-                mutex_owners[mutex] = old_owner;
+                pc[actor] = *old_pc;
+                mutex_owners[*mutex] = *old_owner;
             }
         }
     }
@@ -673,7 +812,7 @@ where
         &self,
         execution: &[Event],
         actor: Pid,
-        action: StepAction,
+        action: &StepAction,
         flushed_var: Option<Var>,
         current_local: bool,
         proc_vc: &[VectorClock],
@@ -684,7 +823,7 @@ where
             let ev_j = &execution[j];
             if ev_j.pid == actor
                 || !is_race_conflict(
-                    ev_j.action,
+                    &ev_j.action,
                     action,
                     self.num_vars,
                     self.model,
@@ -701,8 +840,8 @@ where
             if !is_causal {
                 for ev_k in &execution[j + 1..] {
                     if is_race_conflict(
-                        ev_j.action,
-                        ev_k.action,
+                        &ev_j.action,
+                        &ev_k.action,
                         self.num_vars,
                         self.model,
                         ev_j.flushed_var,
@@ -729,6 +868,37 @@ where
         }
         races
     }
+    fn restore_clocks(
+        p: Pid,
+        resume: &SearchResume,
+        proc_vc: &mut [VectorClock],
+        last_write_vc: &mut [VectorClock],
+        last_read_vc: &mut [VectorClock],
+    ) {
+        proc_vc[p] = resume.old_proc_vc.clone();
+        if let Some(res_idx) = resume.res_idx {
+            last_write_vc[res_idx] = resume.old_write_vc.clone().unwrap();
+            last_read_vc[res_idx] = resume.old_read_vc.clone().unwrap();
+        }
+    }
+
+    fn absorb_races(
+        depth: usize,
+        w: &mut WakeupTree,
+        pending_races: &mut Vec<(usize, Vec<Pid>)>,
+        races: Vec<(usize, Vec<Pid>)>,
+    ) {
+        for (ancestor_depth, seq) in races {
+            if ancestor_depth == depth {
+                if !w.is_covered(&seq) {
+                    w.insert(&seq);
+                }
+            } else {
+                pending_races.push((ancestor_depth, seq));
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn explore(
         &mut self,
@@ -742,92 +912,149 @@ where
         proc_vc: &mut Vec<VectorClock>,
         last_write_vc: &mut Vec<VectorClock>,
         last_read_vc: &mut Vec<VectorClock>,
-        mut sleep: HashSet<Pid>,
-        mut w: WakeupTree,
-    ) -> Vec<(usize, Vec<Pid>)> {
-        let mut pending_races = Vec::new();
-        let depth = execution.len();
-        w.remove_sleeping_root(&sleep);
-        let enabled = self.get_enabled(pc, mutex_owners, store_buffers);
-        let enabled_not_sleep: Vec<Pid> = enabled
-            .iter()
-            .copied()
-            .filter(|p| !sleep.contains(p))
-            .collect();
-        if enabled.is_empty() {
-            let all_finished = (0..self.program.len()).all(|p| pc[p] == self.program[p].len())
-                && store_buffers.iter().all(|b| b.is_empty());
-            if all_finished {
-                self.explored_traces += 1;
-                let obs = (memory.to_vec(), regs.to_vec());
-                if !self.finished_obs.contains(&obs) {
-                    self.finished_obs.push(obs);
-                }
-                if !(self.invariant)(memory, regs) {
-                    let trace = execution.iter().map(|e| (e.pid, e.action)).collect();
-                    self.bug_traces.push((trace, memory.clone(), regs.clone()));
-                    self.tracer
-                        .update_node(node_id, &format!("BUG! mem={:?}", memory), "#FFCDD2");
-                } else {
-                    self.tracer
-                        .update_node(node_id, &format!("OK mem={:?}", memory), "#C8E6C9");
-                }
-            } else {
-                let trace = execution.iter().map(|e| (e.pid, e.action)).collect();
-                self.deadlock_traces.push(trace);
-                self.tracer.update_node(node_id, "DEADLOCK!", "#FFCDD2");
-            }
-            return pending_races;
-        }
-        if depth >= self.max_steps {
-            self.pruned_by_bound += 1;
-            self.tracer
-                .update_node(node_id, "Bound Exceeded", "#FFF9C4");
-            return pending_races;
-        }
-        if enabled_not_sleep.is_empty() {
-            self.tracer.update_node(node_id, "Sleep-Pruned", "#ECEFF1");
-            return pending_races;
-        }
-        // A race may insert a sequence into a child that has not been
-        // explored yet. That insertion must not drop an enabled process
-        // outside the sleep set: the omitted continuation can be the only
-        // linearization of its Mazurkiewicz class.
-        w.is_leaf = false;
-        for &pid in &enabled_not_sleep {
-            w.children.entry(pid).or_default();
-        }
+        sleep: HashSet<Pid>,
+        w: WakeupTree,
+    ) -> Result<Vec<(usize, Vec<Pid>)>, CheckError> {
+        let mut stack = vec![SearchFrame::new(node_id, sleep, w)];
+        let mut child_races: Option<Vec<(usize, Vec<Pid>)>> = None;
         let real_procs = self.program.len();
-        let mut processed = HashSet::new();
+
         loop {
-            let next_p = w
-                .children
-                .keys()
-                .copied()
-                .find(|p| !processed.contains(p) && !sleep.contains(p) && enabled.contains(p));
-            let Some(p) = next_p else { break };
-            processed.insert(p);
+            if let Some(races) = child_races.take() {
+                let frame = stack.last_mut().expect("child returns to a parent frame");
+                let resume = frame.resume.take().expect("parent waits for its child");
+                execution.pop();
+                self.undo_step(
+                    resume.p,
+                    &resume.undo,
+                    pc,
+                    memory,
+                    regs,
+                    mutex_owners,
+                    store_buffers,
+                );
+                Self::restore_clocks(resume.p, &resume, proc_vc, last_write_vc, last_read_vc);
+                let depth = execution.len();
+                Self::absorb_races(depth, &mut frame.w, &mut frame.pending_races, races);
+                frame.sleep.insert(resume.p);
+            }
+
+            let frame = stack.last_mut().expect("search stack is not empty");
+            if !frame.entered {
+                frame.entered = true;
+                let depth = execution.len();
+                frame.w.remove_sleeping_root(&frame.sleep);
+                frame.enabled = self.get_enabled(pc, mutex_owners, store_buffers);
+                let enabled_not_sleep: Vec<Pid> = frame
+                    .enabled
+                    .iter()
+                    .copied()
+                    .filter(|p| !frame.sleep.contains(p))
+                    .collect();
+                if frame.enabled.is_empty() {
+                    let all_finished = (0..self.program.len()).all(|p| pc[p] == self.program[p].len())
+                        && store_buffers.iter().all(|b| b.is_empty());
+                    if all_finished {
+                        self.explored_traces += 1;
+                        let obs = (memory.to_vec(), regs.to_vec());
+                        if !self.finished_obs.contains(&obs) {
+                            self.finished_obs.push(obs);
+                        }
+                        if !(self.invariant)(memory, regs) {
+                            let trace = execution.iter().map(|e| (e.pid, e.action.clone())).collect();
+                            self.bug_traces.push((trace, memory.clone(), regs.clone()));
+                            self.tracer.update_node(
+                                frame.node_id,
+                                &format!("BUG! mem={:?}", memory),
+                                "#FFCDD2",
+                            );
+                        } else {
+                            self.tracer.update_node(
+                                frame.node_id,
+                                &format!("OK mem={:?}", memory),
+                                "#C8E6C9",
+                            );
+                        }
+                    } else {
+                        let trace = execution.iter().map(|e| (e.pid, e.action.clone())).collect();
+                        self.deadlock_traces.push(trace);
+                        self.tracer
+                            .update_node(frame.node_id, "DEADLOCK!", "#FFCDD2");
+                    }
+                    let finished = stack.pop().expect("finished frame");
+                    if stack.is_empty() {
+                        return Ok(finished.pending_races);
+                    }
+                    child_races = Some(finished.pending_races);
+                    continue;
+                }
+                if depth >= self.max_steps {
+                    self.pruned_by_bound += 1;
+                    self.tracer
+                        .update_node(frame.node_id, "Bound Exceeded", "#FFF9C4");
+                    let finished = stack.pop().expect("pruned frame");
+                    if stack.is_empty() {
+                        return Ok(finished.pending_races);
+                    }
+                    child_races = Some(finished.pending_races);
+                    continue;
+                }
+                if enabled_not_sleep.is_empty() {
+                    self.tracer
+                        .update_node(frame.node_id, "Sleep-Pruned", "#ECEFF1");
+                    let finished = stack.pop().expect("sleep-pruned frame");
+                    if stack.is_empty() {
+                        return Ok(finished.pending_races);
+                    }
+                    child_races = Some(finished.pending_races);
+                    continue;
+                }
+                // A race may insert a sequence into a child that has not been
+                // explored yet. That insertion must not drop an enabled process
+                // outside the sleep set: the omitted continuation can be the only
+                // linearization of its Mazurkiewicz class.
+                frame.w.is_leaf = false;
+                for &pid in &enabled_not_sleep {
+                    frame.w.children.entry(pid).or_default();
+                }
+            }
+
+            let next_p = frame.w.children.keys().copied().find(|p| {
+                !frame.processed.contains(p)
+                    && !frame.sleep.contains(p)
+                    && frame.enabled.contains(p)
+            });
+            let Some(p) = next_p else {
+                let finished = stack.pop().expect("completed frame");
+                if stack.is_empty() {
+                    return Ok(finished.pending_races);
+                }
+                child_races = Some(finished.pending_races);
+                continue;
+            };
+
+            frame.processed.insert(p);
+            let depth = execution.len();
+            let node_id = frame.node_id;
             let (action, flushed_var) = self.actor_action(p, pc, store_buffers).unwrap();
-            let local_access = self.is_local_read(p, action, store_buffers);
+            let local_access = self.is_local_read(p, &action, store_buffers);
             let res_opt = if local_access {
                 None
             } else {
                 action.resource(self.num_vars, self.model, flushed_var).1
             };
-            for (ancestor_depth, seq) in
-                self.detect_race(execution, p, action, flushed_var, local_access, proc_vc)
-            {
-                if ancestor_depth == depth {
-                    if !w.is_covered(&seq) {
-                        w.insert(&seq);
-                    }
-                } else {
-                    pending_races.push((ancestor_depth, seq));
-                }
-            }
-            let new_sleep =
-                self.update_sleep(&sleep, action, flushed_var, local_access, pc, store_buffers);
-            let child_w = w.children.remove(&p).unwrap_or_default();
+            let races =
+                self.detect_race(execution, p, &action, flushed_var, local_access, proc_vc);
+            Self::absorb_races(depth, &mut frame.w, &mut frame.pending_races, races);
+            let new_sleep = self.update_sleep(
+                &frame.sleep,
+                &action,
+                flushed_var,
+                local_access,
+                pc,
+                store_buffers,
+            );
+            let child_w = frame.w.children.remove(&p).unwrap_or_default();
             let old_proc_vc = proc_vc[p].clone();
             let mut old_write_vc = None;
             let mut old_read_vc = None;
@@ -865,55 +1092,68 @@ where
                 )
             };
             self.tracer.add_edge(node_id, child_node, &edge_label);
-            let undo = self.apply_step(p, action, pc, memory, regs, mutex_owners, store_buffers);
+            let undo = match self.apply_step(p, &action, pc, memory, regs, mutex_owners, store_buffers)
+            {
+                Ok(undo) => undo,
+                Err(err) => {
+                    let resume = SearchResume {
+                        p,
+                        undo: UndoInfo::PcOnly { old_pc: pc[p] },
+                        old_proc_vc,
+                        res_idx: res_opt,
+                        old_write_vc,
+                        old_read_vc,
+                    };
+                    Self::restore_clocks(p, &resume, proc_vc, last_write_vc, last_read_vc);
+                    while let Some(frame) = stack.pop() {
+                        if let Some(resume) = frame.resume {
+                            execution.pop();
+                            self.undo_step(
+                                resume.p,
+                                &resume.undo,
+                                pc,
+                                memory,
+                                regs,
+                                mutex_owners,
+                                store_buffers,
+                            );
+                            Self::restore_clocks(
+                                resume.p,
+                                &resume,
+                                proc_vc,
+                                last_write_vc,
+                                last_read_vc,
+                            );
+                        }
+                    }
+                    return Err(err);
+                }
+            };
             execution.push(Event {
                 pid: p,
-                action,
+                action: action.clone(),
                 flushed_var,
                 local_access,
                 vc: event_vc,
             });
-            let child_races = self.explore(
-                child_node,
-                execution,
-                pc,
-                memory,
-                regs,
-                mutex_owners,
-                store_buffers,
-                proc_vc,
-                last_write_vc,
-                last_read_vc,
-                new_sleep,
-                child_w,
-            );
-            execution.pop();
-            self.undo_step(p, undo, pc, memory, regs, mutex_owners, store_buffers);
-            proc_vc[p] = old_proc_vc;
-            if let Some(res_idx) = res_opt {
-                last_write_vc[res_idx] = old_write_vc.unwrap();
-                last_read_vc[res_idx] = old_read_vc.unwrap();
-            }
-            for (ancestor_depth, seq) in child_races {
-                if ancestor_depth == depth {
-                    if !w.is_covered(&seq) {
-                        w.insert(&seq);
-                    }
-                } else {
-                    pending_races.push((ancestor_depth, seq));
-                }
-            }
-            sleep.insert(p);
+            frame.resume = Some(SearchResume {
+                p,
+                undo,
+                old_proc_vc,
+                res_idx: res_opt,
+                old_write_vc,
+                old_read_vc,
+            });
+            stack.push(SearchFrame::new(child_node, new_sleep, child_w));
         }
-        pending_races
     }
 }
 fn spinlock_program() -> Vec<Vec<Op>> {
     let thread = vec![
         Op::Cas {
             var: 0,
-            expected: 0,
-            new_val: 1,
+            expected: v(0),
+            new_val: v(1),
             success_reg: 0,
         },
         Op::JumpIfZero {
@@ -924,9 +1164,9 @@ fn spinlock_program() -> Vec<Vec<Op>> {
         Op::WriteRegAdd {
             var: 1,
             reg: 1,
-            delta: 1,
+            delta: v(1),
         },
-        Op::WriteConst { var: 0, val: 0 },
+        Op::WriteConst { var: 0, val: v(0) },
     ];
     vec![thread.clone(), thread]
 }
@@ -953,7 +1193,10 @@ fn print_case<F>(
         false,
         invariant,
     );
-    checker.run(None);
+    if let Err(err) = checker.try_run(None) {
+        eprintln!("CASE {name} error={err}");
+        process::exit(2);
+    }
     println!(
         "CASE {} traces={} bugs={} deadlocks={} pruned={}",
         name,
@@ -984,7 +1227,7 @@ fn print_outcomes() {
                 Op::WriteRegAdd {
                     var: 0,
                     reg: 0,
-                    delta: 1,
+                    delta: v(1),
                 },
             ],
             vec![
@@ -992,7 +1235,7 @@ fn print_outcomes() {
                 Op::WriteRegAdd {
                     var: 0,
                     reg: 0,
-                    delta: 1,
+                    delta: v(1),
                 },
             ],
         ],
@@ -1001,7 +1244,7 @@ fn print_outcomes() {
         0,
         MemoryModel::SequentialConsistency,
         8,
-        |mem, _| mem[0] == 2,
+        |mem, _| mem[0] == v(2),
     );
     print_case(
         "mutex_increment",
@@ -1012,7 +1255,7 @@ fn print_outcomes() {
                 Op::WriteRegAdd {
                     var: 0,
                     reg: 0,
-                    delta: 1,
+                    delta: v(1),
                 },
                 Op::Unlock { mutex: 0 },
             ],
@@ -1022,7 +1265,7 @@ fn print_outcomes() {
                 Op::WriteRegAdd {
                     var: 0,
                     reg: 0,
-                    delta: 1,
+                    delta: v(1),
                 },
                 Op::Unlock { mutex: 0 },
             ],
@@ -1032,7 +1275,7 @@ fn print_outcomes() {
         1,
         MemoryModel::SequentialConsistency,
         16,
-        |mem, _| mem[0] == 2,
+        |mem, _| mem[0] == v(2),
     );
     print_case(
         "mutex_deadlock",
@@ -1078,17 +1321,17 @@ fn print_outcomes() {
         0,
         MemoryModel::SequentialConsistency,
         20,
-        |mem, _| mem[1] == 2,
+        |mem, _| mem[1] == v(2),
     );
     print_case(
         "store_buffering_sc",
         vec![
             vec![
-                Op::WriteConst { var: 0, val: 1 },
+                Op::WriteConst { var: 0, val: v(1) },
                 Op::Read { var: 1, reg: 0 },
             ],
             vec![
-                Op::WriteConst { var: 1, val: 1 },
+                Op::WriteConst { var: 1, val: v(1) },
                 Op::Read { var: 0, reg: 0 },
             ],
         ],
@@ -1097,17 +1340,17 @@ fn print_outcomes() {
         0,
         MemoryModel::SequentialConsistency,
         8,
-        |_mem, regs| !(regs[0][0] == 0 && regs[1][0] == 0),
+        |_mem, regs| !(regs[0][0] == v(0) && regs[1][0] == v(0)),
     );
     print_case(
         "store_buffering_tso",
         vec![
             vec![
-                Op::WriteConst { var: 0, val: 1 },
+                Op::WriteConst { var: 0, val: v(1) },
                 Op::Read { var: 1, reg: 0 },
             ],
             vec![
-                Op::WriteConst { var: 1, val: 1 },
+                Op::WriteConst { var: 1, val: v(1) },
                 Op::Read { var: 0, reg: 0 },
             ],
         ],
@@ -1116,12 +1359,12 @@ fn print_outcomes() {
         0,
         MemoryModel::Tso,
         20,
-        |_mem, regs| !(regs[0][0] == 0 && regs[1][0] == 0),
+        |_mem, regs| !(regs[0][0] == v(0) && regs[1][0] == v(0)),
     );
     print_case(
         "tso_forward",
         vec![vec![
-            Op::WriteConst { var: 0, val: 1 },
+            Op::WriteConst { var: 0, val: v(1) },
             Op::Read { var: 0, reg: 0 },
         ]],
         1,
@@ -1129,14 +1372,14 @@ fn print_outcomes() {
         0,
         MemoryModel::Tso,
         8,
-        |_mem, regs| regs[0][0] == 1,
+        |_mem, regs| regs[0][0] == v(1),
     );
     print_case(
         "tso_message",
         vec![
             vec![
-                Op::WriteConst { var: 0, val: 1 },
-                Op::WriteConst { var: 1, val: 1 },
+                Op::WriteConst { var: 0, val: v(1) },
+                Op::WriteConst { var: 1, val: v(1) },
             ],
             vec![Op::Read { var: 1, reg: 0 }, Op::Read { var: 0, reg: 1 }],
         ],
@@ -1145,24 +1388,24 @@ fn print_outcomes() {
         0,
         MemoryModel::Tso,
         16,
-        |_mem, regs| !(regs[1][0] == 1 && regs[1][1] == 0),
+        |_mem, regs| !(regs[1][0] == v(1) && regs[1][1] == v(0)),
     );
     print_case(
         "partial_wakeup",
         vec![
             vec![
-                Op::WriteConst { var: 0, val: 1 },
+                Op::WriteConst { var: 0, val: v(1) },
                 Op::Read { var: 0, reg: 0 },
-                Op::WriteConst { var: 1, val: 1 },
+                Op::WriteConst { var: 1, val: v(1) },
             ],
             vec![
-                Op::WriteConst { var: 1, val: 1 },
+                Op::WriteConst { var: 1, val: v(1) },
                 Op::Read { var: 1, reg: 0 },
                 Op::Read { var: 0, reg: 1 },
             ],
             vec![
-                Op::WriteConst { var: 1, val: 1 },
-                Op::WriteConst { var: 0, val: 1 },
+                Op::WriteConst { var: 1, val: v(1) },
+                Op::WriteConst { var: 0, val: v(1) },
                 Op::Read { var: 1, reg: 0 },
             ],
         ],
@@ -1175,17 +1418,290 @@ fn print_outcomes() {
     );
 }
 
+#[derive(Clone, Debug)]
+enum Require {
+    Mem { var: Var, value: Val },
+    Reg { process: Pid, reg: Reg, value: Val },
+}
+
+struct LoadedProgram {
+    model: MemoryModel,
+    num_vars: usize,
+    num_regs: usize,
+    num_mutexes: usize,
+    max_steps: usize,
+    threads: Vec<Vec<Op>>,
+    requires: Vec<Require>,
+}
+
+fn parse_usize(text: &str, line: usize, what: &str) -> Result<usize, CheckError> {
+    text.parse::<usize>().map_err(|_| {
+        CheckError::Input(format!("строка {line}: {what} должно быть целым без знака"))
+    })
+}
+
+fn parse_val(text: &str, line: usize) -> Result<Val, CheckError> {
+    text.parse::<Val>()
+        .map_err(|_| CheckError::Input(format!("строка {line}: значение должно быть целым")))
+}
+
+fn parse_program(text: &str) -> Result<LoadedProgram, CheckError> {
+    let mut model = None;
+    let mut num_vars = None;
+    let mut num_regs = None;
+    let mut num_mutexes = None;
+    let mut max_steps = None;
+    let mut threads: Vec<Vec<Op>> = Vec::new();
+    let mut current: Option<Vec<Op>> = None;
+    let mut requires = Vec::new();
+
+    for (index, raw) in text.lines().enumerate() {
+        let line = index + 1;
+        let trimmed = raw.split('#').next().unwrap_or("").trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = trimmed.split_whitespace().collect();
+        match parts.as_slice() {
+            ["model", "sc"] => model = Some(MemoryModel::SequentialConsistency),
+            ["model", "tso"] => model = Some(MemoryModel::Tso),
+            ["vars", n] => num_vars = Some(parse_usize(n, line, "vars")?),
+            ["regs", n] => num_regs = Some(parse_usize(n, line, "regs")?),
+            ["mutexes", n] => num_mutexes = Some(parse_usize(n, line, "mutexes")?),
+            ["max_steps", n] => max_steps = Some(parse_usize(n, line, "max_steps")?),
+            ["thread"] => {
+                if let Some(code) = current.take() {
+                    threads.push(code);
+                }
+                current = Some(Vec::new());
+            }
+            ["end"] => {
+                let Some(code) = current.take() else {
+                    return Err(CheckError::Input(format!(
+                        "строка {line}: end без открытого thread"
+                    )));
+                };
+                threads.push(code);
+            }
+            ["require", "mem", var, value] => requires.push(Require::Mem {
+                var: parse_usize(var, line, "переменная")?,
+                value: parse_val(value, line)?,
+            }),
+            ["require", "reg", process, reg, value] => requires.push(Require::Reg {
+                process: parse_usize(process, line, "поток")?,
+                reg: parse_usize(reg, line, "регистр")?,
+                value: parse_val(value, line)?,
+            }),
+            ["read", var, reg] => push_op(
+                &mut current,
+                line,
+                Op::Read {
+                    var: parse_usize(var, line, "переменная")?,
+                    reg: parse_usize(reg, line, "регистр")?,
+                },
+            )?,
+            ["wc", var, value] => push_op(
+                &mut current,
+                line,
+                Op::WriteConst {
+                    var: parse_usize(var, line, "переменная")?,
+                    val: parse_val(value, line)?,
+                },
+            )?,
+            ["wra", var, reg, delta] => push_op(
+                &mut current,
+                line,
+                Op::WriteRegAdd {
+                    var: parse_usize(var, line, "переменная")?,
+                    reg: parse_usize(reg, line, "регистр")?,
+                    delta: parse_val(delta, line)?,
+                },
+            )?,
+            ["cas", var, expected, new_val, reg] => push_op(
+                &mut current,
+                line,
+                Op::Cas {
+                    var: parse_usize(var, line, "переменная")?,
+                    expected: parse_val(expected, line)?,
+                    new_val: parse_val(new_val, line)?,
+                    success_reg: parse_usize(reg, line, "регистр")?,
+                },
+            )?,
+            ["lock", mutex] => push_op(
+                &mut current,
+                line,
+                Op::Lock {
+                    mutex: parse_usize(mutex, line, "мьютекс")?,
+                },
+            )?,
+            ["unlock", mutex] => push_op(
+                &mut current,
+                line,
+                Op::Unlock {
+                    mutex: parse_usize(mutex, line, "мьютекс")?,
+                },
+            )?,
+            ["jz", reg, target] => push_op(
+                &mut current,
+                line,
+                Op::JumpIfZero {
+                    reg: parse_usize(reg, line, "регистр")?,
+                    target_pc: parse_usize(target, line, "адрес перехода")?,
+                },
+            )?,
+            ["fence"] => push_op(&mut current, line, Op::Fence)?,
+            _ => {
+                return Err(CheckError::Input(format!(
+                    "строка {line}: неизвестная команда `{trimmed}`"
+                )));
+            }
+        }
+    }
+    if let Some(code) = current.take() {
+        threads.push(code);
+    }
+    let loaded = LoadedProgram {
+        model: model.ok_or_else(|| CheckError::Input("нет строки model sc|tso".into()))?,
+        num_vars: num_vars.ok_or_else(|| CheckError::Input("нет строки vars".into()))?,
+        num_regs: num_regs.ok_or_else(|| CheckError::Input("нет строки regs".into()))?,
+        num_mutexes: num_mutexes.ok_or_else(|| CheckError::Input("нет строки mutexes".into()))?,
+        max_steps: max_steps.ok_or_else(|| CheckError::Input("нет строки max_steps".into()))?,
+        threads,
+        requires,
+    };
+    if loaded.threads.is_empty() {
+        return Err(CheckError::Input("в программе нет ни одного thread".into()));
+    }
+    for req in &loaded.requires {
+        match req {
+            Require::Mem { var, .. } if *var >= loaded.num_vars => {
+                return Err(CheckError::Input(format!(
+                    "require mem: переменная {var} вне диапазона"
+                )));
+            }
+            Require::Reg { process, reg, .. }
+                if *process >= loaded.threads.len() || *reg >= loaded.num_regs =>
+            {
+                return Err(CheckError::Input(
+                    "require reg: поток или регистр вне диапазона".into(),
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(loaded)
+}
+
+fn push_op(current: &mut Option<Vec<Op>>, line: usize, op: Op) -> Result<(), CheckError> {
+    let Some(code) = current.as_mut() else {
+        return Err(CheckError::Input(format!(
+            "строка {line}: операция вне thread"
+        )));
+    };
+    code.push(op);
+    Ok(())
+}
+
+fn require_holds(requires: &[Require], mem: &[Val], regs: &[Vec<Val>]) -> bool {
+    requires.iter().all(|req| match req {
+        Require::Mem { var, value } => mem.get(*var) == Some(value),
+        Require::Reg {
+            process,
+            reg,
+            value,
+        } => regs.get(*process).and_then(|row| row.get(*reg)) == Some(value),
+    })
+}
+
+fn check_file(path: &str) -> Result<(), CheckError> {
+    let text = fs::read_to_string(path).map_err(|err| {
+        CheckError::Input(format!("не удалось прочитать {path}: {err}"))
+    })?;
+    let loaded = parse_program(&text)?;
+    let requires = loaded.requires.clone();
+    let mut checker = ModelChecker::new(
+        loaded.threads,
+        loaded.num_vars,
+        loaded.num_regs,
+        loaded.num_mutexes,
+        loaded.model,
+        loaded.max_steps,
+        false,
+        move |mem, regs| require_holds(&requires, mem, regs),
+    );
+    checker.try_run(None)?;
+    println!(
+        "CASE {} traces={} bugs={} deadlocks={} pruned={}",
+        path,
+        checker.explored_traces,
+        checker.bug_traces.len(),
+        checker.deadlock_traces.len(),
+        checker.pruned_by_bound
+    );
+    for (trace, mem, regs) in &checker.bug_traces {
+        println!("BUG {path} mem={mem:?} regs={regs:?} trace={trace:?}");
+    }
+    for trace in &checker.deadlock_traces {
+        println!("DEADLOCK {path} trace={trace:?}");
+    }
+    let mut obs = checker.finished_obs.clone();
+    obs.sort();
+    for (mem, regs) in obs {
+        println!("OBS {path} mem={mem:?} regs={regs:?}");
+    }
+    if !checker.bug_traces.is_empty()
+        || !checker.deadlock_traces.is_empty()
+        || checker.pruned_by_bound > 0
+    {
+        process::exit(1);
+    }
+    Ok(())
+}
+
+fn print_usage() {
+    eprintln!("использование: opdr [--outcomes | --help | check ФАЙЛ]");
+}
+
 fn main() {
-    if env::args().any(|arg| arg == "--outcomes") {
-        print_outcomes();
-        return;
+    let mut args = env::args().skip(1);
+    match args.next().as_deref() {
+        None => {}
+        Some("--outcomes") if args.next().is_none() => {
+            print_outcomes();
+            return;
+        }
+        Some("--help") if args.next().is_none() => {
+            print_usage();
+            return;
+        }
+        Some("check") => {
+            let Some(path) = args.next() else {
+                eprintln!("команде check нужен файл программы");
+                print_usage();
+                process::exit(2);
+            };
+            if args.next().is_some() {
+                eprintln!("лишний аргумент после файла программы");
+                process::exit(2);
+            }
+            if let Err(err) = check_file(&path) {
+                eprintln!("{err}");
+                process::exit(2);
+            }
+            return;
+        }
+        Some(other) => {
+            eprintln!("неизвестный аргумент: {other}");
+            print_usage();
+            process::exit(2);
+        }
     }
     println!("=== ТЕСТ 1: Lock-Free Spinlock на CAS (Sequential Consistency) ===");
     let spinlock_thread = vec![
         Op::Cas {
             var: 0,
-            expected: 0,
-            new_val: 1,
+            expected: v(0),
+            new_val: v(1),
             success_reg: 0,
         },
         Op::JumpIfZero {
@@ -1196,9 +1712,9 @@ fn main() {
         Op::WriteRegAdd {
             var: 1,
             reg: 1,
-            delta: 1,
+            delta: v(1),
         },
-        Op::WriteConst { var: 0, val: 0 },
+        Op::WriteConst { var: 0, val: v(0) },
     ];
     let mut checker_cas = ModelChecker::new(
         vec![spinlock_thread.clone(), spinlock_thread],
@@ -1208,9 +1724,12 @@ fn main() {
         MemoryModel::SequentialConsistency,
         14,
         true,
-        |mem, _| mem[1] == 2,
+        |mem, _| mem[1] == v(2),
     );
-    checker_cas.run(Some("odpor_cas_tree.dot"));
+    if let Err(err) = checker_cas.try_run(Some("odpor_cas_tree.dot")) {
+        eprintln!("{err}");
+        process::exit(2);
+    }
     println!(
         "Завершённых трасс: {}, Отсечено по лимиту цикла: {}, Багов инварианта: {}",
         checker_cas.explored_traces,
@@ -1221,11 +1740,11 @@ fn main() {
     println!("=== ТЕСТ 2: Тест Store Buffering на слабой памяти x86-TSO ===");
     let sb_program = vec![
         vec![
-            Op::WriteConst { var: 0, val: 1 },
+            Op::WriteConst { var: 0, val: v(1) },
             Op::Read { var: 1, reg: 0 },
         ],
         vec![
-            Op::WriteConst { var: 1, val: 1 },
+            Op::WriteConst { var: 1, val: v(1) },
             Op::Read { var: 0, reg: 0 },
         ],
     ];
@@ -1237,9 +1756,12 @@ fn main() {
         MemoryModel::Tso,
         20,
         false,
-        |_mem, regs| !(regs[0][0] == 0 && regs[1][0] == 0),
+        |_mem, regs| !(regs[0][0] == v(0) && regs[1][0] == v(0)),
     );
-    checker_tso.run(None);
+    if let Err(err) = checker_tso.try_run(None) {
+        eprintln!("{err}");
+        process::exit(2);
+    }
     println!(
         "Проверено TSO-трасс: {}, Поймано нарушений SC (оба r0 == 0): {}",
         checker_tso.explored_traces,
@@ -1268,8 +1790,8 @@ mod tests {
         vec![
             Op::Cas {
                 var: 0,
-                expected: 0,
-                new_val: 1,
+                expected: v(0),
+                new_val: v(1),
                 success_reg: 0,
             },
             Op::JumpIfZero {
@@ -1280,9 +1802,9 @@ mod tests {
             Op::WriteRegAdd {
                 var: 1,
                 reg: 1,
-                delta: 1,
+                delta: v(1),
             },
-            Op::WriteConst { var: 0, val: 0 },
+            Op::WriteConst { var: 0, val: v(0) },
         ]
     }
 
@@ -1308,7 +1830,9 @@ mod tests {
             false,
             invariant,
         );
-        checker.run(None);
+        checker
+            .try_run(None)
+            .expect("контрольная программа должна быть корректной");
         checker
     }
 
@@ -1321,7 +1845,7 @@ mod tests {
                 Op::WriteRegAdd {
                     var: 0,
                     reg: 0,
-                    delta: 1,
+                    delta: v(1),
                 },
                 Op::Unlock { mutex: 0 },
             ],
@@ -1331,7 +1855,7 @@ mod tests {
                 Op::WriteRegAdd {
                     var: 0,
                     reg: 0,
-                    delta: 1,
+                    delta: v(1),
                 },
                 Op::Unlock { mutex: 0 },
             ],
@@ -1343,7 +1867,7 @@ mod tests {
             1,
             MemoryModel::SequentialConsistency,
             16,
-            |mem, _| mem[0] == 2,
+            |mem, _| mem[0] == v(2),
         );
         assert!(checker.explored_traces > 0);
         assert!(checker.bug_traces.is_empty());
@@ -1408,7 +1932,7 @@ mod tests {
                 Op::WriteRegAdd {
                     var: 0,
                     reg: 0,
-                    delta: 1,
+                    delta: v(1),
                 },
             ],
             vec![
@@ -1416,7 +1940,7 @@ mod tests {
                 Op::WriteRegAdd {
                     var: 0,
                     reg: 0,
-                    delta: 1,
+                    delta: v(1),
                 },
             ],
         ];
@@ -1427,7 +1951,7 @@ mod tests {
             0,
             MemoryModel::SequentialConsistency,
             8,
-            |mem, _| mem[0] == 2,
+            |mem, _| mem[0] == v(2),
         );
         assert!(!checker.bug_traces.is_empty());
     }
@@ -1441,7 +1965,7 @@ mod tests {
             0,
             MemoryModel::SequentialConsistency,
             20,
-            |mem, _| mem[1] == 2,
+            |mem, _| mem[1] == v(2),
         );
         assert!(checker.explored_traces >= 2);
         assert!(checker.bug_traces.is_empty());
@@ -1453,22 +1977,22 @@ mod tests {
             vec![
                 Op::Cas {
                     var: 0,
-                    expected: 0,
-                    new_val: 1,
+                    expected: v(0),
+                    new_val: v(1),
                     success_reg: 0,
                 },
                 Op::JumpIfZero {
                     reg: 0,
                     target_pc: 0,
                 },
-                Op::WriteConst { var: 1, val: 1 },
-                Op::WriteConst { var: 0, val: 0 },
+                Op::WriteConst { var: 1, val: v(1) },
+                Op::WriteConst { var: 0, val: v(0) },
             ],
             vec![
                 Op::Cas {
                     var: 0,
-                    expected: 0,
-                    new_val: 1,
+                    expected: v(0),
+                    new_val: v(1),
                     success_reg: 0,
                 },
                 Op::JumpIfZero {
@@ -1476,7 +2000,7 @@ mod tests {
                     target_pc: 0,
                 },
                 Op::Read { var: 1, reg: 1 },
-                Op::WriteConst { var: 0, val: 0 },
+                Op::WriteConst { var: 0, val: v(0) },
             ],
         ];
         let checker = run_checker(
@@ -1486,7 +2010,7 @@ mod tests {
             0,
             MemoryModel::SequentialConsistency,
             20,
-            |_, regs| regs[1][1] == 1,
+            |_, regs| regs[1][1] == v(1),
         );
         assert!(
             !checker.bug_traces.is_empty(),
@@ -1502,18 +2026,18 @@ mod tests {
         // [2, 2, 2, 1, 1, 1, 0, 0, 0].
         let program = vec![
             vec![
-                Op::WriteConst { var: 0, val: 1 },
+                Op::WriteConst { var: 0, val: v(1) },
                 Op::Read { var: 0, reg: 0 },
-                Op::WriteConst { var: 1, val: 1 },
+                Op::WriteConst { var: 1, val: v(1) },
             ],
             vec![
-                Op::WriteConst { var: 1, val: 1 },
+                Op::WriteConst { var: 1, val: v(1) },
                 Op::Read { var: 1, reg: 0 },
                 Op::Read { var: 0, reg: 1 },
             ],
             vec![
-                Op::WriteConst { var: 1, val: 1 },
-                Op::WriteConst { var: 0, val: 1 },
+                Op::WriteConst { var: 1, val: v(1) },
+                Op::WriteConst { var: 0, val: v(1) },
                 Op::Read { var: 1, reg: 0 },
             ],
         ];
@@ -1526,18 +2050,31 @@ mod tests {
             16,
             |_, _| true,
         );
-        assert_eq!(checker.explored_traces, 99);
+        assert!(checker.deadlock_traces.is_empty());
+        assert!(checker.bug_traces.is_empty());
+        assert!(
+            checker.finished_obs.iter().any(|(mem, regs)| {
+                mem == &vec![v(1), v(1)] && regs[1][1] == v(1)
+            }),
+            "the continuation that reads var 0 after process 2 must stay covered"
+        );
+        assert!(
+            checker.finished_obs.iter().any(|(mem, regs)| {
+                mem == &vec![v(1), v(1)] && regs[1][1] == v(0)
+            }),
+            "the other finished observation must stay covered"
+        );
     }
 
     #[test]
     fn sc_store_buffering_forbids_both_zero() {
         let program = vec![
             vec![
-                Op::WriteConst { var: 0, val: 1 },
+                Op::WriteConst { var: 0, val: v(1) },
                 Op::Read { var: 1, reg: 0 },
             ],
             vec![
-                Op::WriteConst { var: 1, val: 1 },
+                Op::WriteConst { var: 1, val: v(1) },
                 Op::Read { var: 0, reg: 0 },
             ],
         ];
@@ -1548,7 +2085,7 @@ mod tests {
             0,
             MemoryModel::SequentialConsistency,
             8,
-            |_mem, regs| !(regs[0][0] == 0 && regs[1][0] == 0),
+            |_mem, regs| !(regs[0][0] == v(0) && regs[1][0] == v(0)),
         );
         assert!(checker.explored_traces > 0);
         assert!(checker.bug_traces.is_empty());
@@ -1558,16 +2095,16 @@ mod tests {
     fn tso_store_buffering_finds_both_zero() {
         let program = vec![
             vec![
-                Op::WriteConst { var: 0, val: 1 },
+                Op::WriteConst { var: 0, val: v(1) },
                 Op::Read { var: 1, reg: 0 },
             ],
             vec![
-                Op::WriteConst { var: 1, val: 1 },
+                Op::WriteConst { var: 1, val: v(1) },
                 Op::Read { var: 0, reg: 0 },
             ],
         ];
         let checker = run_checker(program, 2, 1, 0, MemoryModel::Tso, 20, |_mem, regs| {
-            !(regs[0][0] == 0 && regs[1][0] == 0)
+            !(regs[0][0] == v(0) && regs[1][0] == v(0))
         });
         assert!(!checker.bug_traces.is_empty());
     }
@@ -1575,11 +2112,11 @@ mod tests {
     #[test]
     fn tso_forwards_own_store_to_later_load() {
         let program = vec![vec![
-            Op::WriteConst { var: 0, val: 1 },
+            Op::WriteConst { var: 0, val: v(1) },
             Op::Read { var: 0, reg: 0 },
         ]];
         let checker = run_checker(program, 1, 1, 0, MemoryModel::Tso, 8, |_mem, regs| {
-            regs[0][0] == 1
+            regs[0][0] == v(1)
         });
         assert!(checker.explored_traces > 0);
         assert!(checker.bug_traces.is_empty());
@@ -1589,15 +2126,298 @@ mod tests {
     fn tso_preserves_message_passing() {
         let program = vec![
             vec![
-                Op::WriteConst { var: 0, val: 1 },
-                Op::WriteConst { var: 1, val: 1 },
+                Op::WriteConst { var: 0, val: v(1) },
+                Op::WriteConst { var: 1, val: v(1) },
             ],
             vec![Op::Read { var: 1, reg: 0 }, Op::Read { var: 0, reg: 1 }],
         ];
         let checker = run_checker(program, 2, 2, 0, MemoryModel::Tso, 16, |_mem, regs| {
-            !(regs[1][0] == 1 && regs[1][1] == 0)
+            !(regs[1][0] == v(1) && regs[1][1] == v(0))
         });
         assert!(checker.explored_traces > 0);
+        assert!(checker.bug_traces.is_empty());
+    }
+
+    fn try_checker(
+        program: Vec<Vec<Op>>,
+        num_vars: usize,
+        num_regs: usize,
+        num_mutexes: usize,
+        model: MemoryModel,
+        max_steps: usize,
+    ) -> Result<ModelChecker<impl Fn(&[Val], &[Vec<Val>]) -> bool>, CheckError> {
+        let mut checker = ModelChecker::new(
+            program,
+            num_vars,
+            num_regs,
+            num_mutexes,
+            model,
+            max_steps,
+            false,
+            |_, _| true,
+        );
+        checker.try_run(None)?;
+        Ok(checker)
+    }
+
+    #[test]
+    fn rejects_out_of_range_variable() {
+        let err = try_checker(
+            vec![vec![Op::Read { var: 5, reg: 0 }]],
+            1,
+            1,
+            0,
+            MemoryModel::SequentialConsistency,
+            6,
+        )
+        .err()
+        .expect("out-of-range variable must be rejected");
+        assert!(matches!(err, CheckError::IllFormed { process: 0, pc: 0, .. }));
+    }
+
+    #[test]
+    fn rejects_out_of_range_register_and_mutex() {
+        let reg_err = try_checker(
+            vec![vec![Op::Read { var: 0, reg: 7 }]],
+            1,
+            1,
+            0,
+            MemoryModel::SequentialConsistency,
+            6,
+        )
+        .err()
+        .expect("out-of-range register must be rejected");
+        assert!(matches!(reg_err, CheckError::IllFormed { .. }));
+        let mutex_err = try_checker(
+            vec![vec![Op::Lock { mutex: 3 }]],
+            0,
+            0,
+            0,
+            MemoryModel::SequentialConsistency,
+            6,
+        )
+        .err()
+        .expect("out-of-range mutex must be rejected");
+        assert!(matches!(mutex_err, CheckError::IllFormed { .. }));
+    }
+
+    #[test]
+    fn write_reg_add_keeps_values_beyond_i32() {
+        let checker = run_checker(
+            vec![vec![
+                Op::WriteConst {
+                    var: 0,
+                    val: v(i32::MAX as i64),
+                },
+                Op::Read { var: 0, reg: 0 },
+                Op::WriteRegAdd {
+                    var: 0,
+                    reg: 0,
+                    delta: v(1),
+                },
+            ]],
+            1,
+            1,
+            0,
+            MemoryModel::SequentialConsistency,
+            6,
+            |mem, _| mem[0] == v(i32::MAX as i64 + 1),
+        );
+        assert_eq!(checker.explored_traces, 1);
+        assert!(checker.bug_traces.is_empty());
+        assert_eq!(checker.finished_obs[0].0, vec![v(i32::MAX as i64 + 1)]);
+    }
+
+    #[test]
+    fn unlock_races_with_lock_of_the_same_mutex() {
+        let unlock = StepAction::Instruction(Op::Unlock { mutex: 0 });
+        let lock = StepAction::Instruction(Op::Lock { mutex: 0 });
+        assert!(is_race_conflict(
+            &unlock,
+            &lock,
+            0,
+            MemoryModel::SequentialConsistency,
+            None,
+            None,
+            false,
+            false,
+        ));
+    }
+
+    #[test]
+    fn parses_and_checks_an_external_program() {
+        let loaded = parse_program(
+            "\
+model sc
+vars 1
+regs 1
+mutexes 0
+max_steps 8
+thread
+read 0 0
+wra 0 0 1
+end
+thread
+read 0 0
+wra 0 0 1
+end
+require mem 0 2
+",
+        )
+        .expect("sample program parses");
+        let requires = loaded.requires.clone();
+        let checker = run_checker(
+            loaded.threads,
+            loaded.num_vars,
+            loaded.num_regs,
+            loaded.num_mutexes,
+            loaded.model,
+            loaded.max_steps,
+            move |mem, regs| require_holds(&requires, mem, regs),
+        );
+        assert!(!checker.bug_traces.is_empty());
+        assert!(checker.deadlock_traces.is_empty());
+    }
+
+    #[test]
+    fn rejects_a_broken_program_file() {
+        let err = parse_program("model sc\nvars 1\n")
+            .err()
+            .expect("incomplete program must be rejected");
+        assert!(matches!(err, CheckError::Input(_)));
+    }
+
+    #[test]
+    fn deep_cycle_reaches_the_bound_without_stack_overflow() {
+        let checker = run_checker(
+            vec![vec![Op::JumpIfZero {
+                reg: 0,
+                target_pc: 0,
+            }]],
+            1,
+            1,
+            0,
+            MemoryModel::SequentialConsistency,
+            20_000,
+            |_, _| true,
+        );
+        assert_eq!(checker.explored_traces, 0);
+        assert_eq!(checker.pruned_by_bound, 1);
+        assert!(checker.deadlock_traces.is_empty());
+    }
+
+    #[test]
+    fn max_steps_zero_prunes_a_nonterminal_program() {
+        let checker = run_checker(
+            vec![vec![Op::Fence]],
+            0,
+            0,
+            0,
+            MemoryModel::SequentialConsistency,
+            0,
+            |_, _| true,
+        );
+        assert_eq!(checker.explored_traces, 0);
+        assert_eq!(checker.pruned_by_bound, 1);
+    }
+
+    #[test]
+    fn finished_trace_at_the_bound_is_kept() {
+        let checker = run_checker(
+            vec![vec![Op::Fence]],
+            0,
+            0,
+            0,
+            MemoryModel::SequentialConsistency,
+            1,
+            |_, _| true,
+        );
+        assert_eq!(checker.explored_traces, 1);
+        assert_eq!(checker.pruned_by_bound, 0);
+    }
+
+    #[test]
+    fn fence_is_a_noop_in_sequential_consistency() {
+        let checker = run_checker(
+            vec![vec![
+                Op::WriteConst { var: 0, val: v(1) },
+                Op::Fence,
+                Op::Read { var: 0, reg: 0 },
+            ]],
+            1,
+            1,
+            0,
+            MemoryModel::SequentialConsistency,
+            8,
+            |_mem, regs| regs[0][0] == v(1),
+        );
+        assert_eq!(checker.explored_traces, 1);
+        assert!(checker.bug_traces.is_empty());
+    }
+
+    #[test]
+    fn tso_cas_waits_for_an_empty_buffer() {
+        let checker = run_checker(
+            vec![vec![
+                Op::WriteConst { var: 0, val: v(1) },
+                Op::Cas {
+                    var: 0,
+                    expected: v(1),
+                    new_val: v(2),
+                    success_reg: 0,
+                },
+            ]],
+            1,
+            1,
+            0,
+            MemoryModel::Tso,
+            8,
+            |mem, regs| mem[0] == v(2) && regs[0][0] == v(1),
+        );
+        assert!(checker.explored_traces > 0);
+        assert!(checker.bug_traces.is_empty());
+        assert!(checker.deadlock_traces.is_empty());
+    }
+
+    #[test]
+    fn tso_unlock_is_allowed_with_a_nonempty_buffer() {
+        let checker = run_checker(
+            vec![vec![
+                Op::Lock { mutex: 0 },
+                Op::WriteConst { var: 0, val: v(1) },
+                Op::Unlock { mutex: 0 },
+            ]],
+            1,
+            0,
+            1,
+            MemoryModel::Tso,
+            8,
+            |mem, _| mem[0] == v(1),
+        );
+        assert!(checker.explored_traces > 0);
+        assert!(checker.bug_traces.is_empty());
+        assert!(checker.deadlock_traces.is_empty());
+    }
+
+    #[test]
+    fn backward_jump_can_finish_within_the_bound() {
+        let checker = run_checker(
+            vec![vec![
+                Op::Read { var: 0, reg: 0 },
+                Op::WriteConst { var: 0, val: v(1) },
+                Op::JumpIfZero {
+                    reg: 0,
+                    target_pc: 0,
+                },
+            ]],
+            1,
+            1,
+            0,
+            MemoryModel::SequentialConsistency,
+            8,
+            |mem, regs| mem[0] == v(1) && regs[0][0] == v(1),
+        );
+        assert_eq!(checker.explored_traces, 1);
         assert!(checker.bug_traces.is_empty());
     }
 }

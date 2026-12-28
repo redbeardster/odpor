@@ -1,4 +1,4 @@
-This is XeTeX, Version 3.141592653-2.6-0.999997 (TeX Live 2025/Debian) (preloaded format=xelatex 2026.4.10)  25 DEC 2026 16:23
+This is XeTeX, Version 3.141592653-2.6-0.999997 (TeX Live 2025/Debian) (preloaded format=xelatex 2026.4.10)  28 DEC 2026 18:39
 entering extended mode
  restricted \write18 enabled.
  %&-line parsing enabled.
@@ -1136,10 +1136,6 @@ Package fontspec Info:
 Package fontspec Info: 
 (fontspec)             CharisSIL-Regular scale = 0.92.
 
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
  [3]
 
 Package fontspec Info: 
@@ -1165,19 +1161,11 @@ Package fontspec Info:
 Package fontspec Info: 
 (fontspec)             CharisSIL-Regular scale = 0.92.
 
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
  [4]
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
 
 Package fontspec Info: 
 (fontspec)             CharisSIL-Regular scale = 0.92.
@@ -1247,14 +1235,27 @@ Package fontspec Info:
 Package fontspec Info: 
 (fontspec)             CharisSIL-Regular scale = 0.92.
 
+ [6]
 
-Underfull \hbox (badness 10000) in paragraph at lines 557--562
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Underfull \hbox (badness 10000) in paragraph at lines 558--563
 []\TU/CharisSIL(2)/m/n/10.95 Теория \TU/CharisSIL(3)/m/n/10.95 Opdr_TsoTraces \
 TU/CharisSIL(2)/m/n/10.95 строит трассы последовательностей акторов. Теории
  []
 
 
-Underfull \hbox (badness 1817) in paragraph at lines 557--562
+Underfull \hbox (badness 1817) in paragraph at lines 558--563
 \TU/CharisSIL(2)/m/n/10.95 характеристику happens-before. Актор сброса сначала 
 сливает часы своего процесса,
  []
@@ -1291,7 +1292,6 @@ Package fontspec Info:
 Package fontspec Info: 
 (fontspec)             CharisSIL-Regular scale = 0.92.
 
-[6]
 
 Package fontspec Info: 
 (fontspec)             CharisSIL-Regular scale = 0.92.
@@ -1313,6 +1313,106 @@ Package fontspec Info:
 (fontspec)             CharisSIL-Regular scale = 0.92.
 
 
+Underfull \hbox (badness 4279) in paragraph at lines 564--577
+\TU/CharisSIL(3)/m/n/10.95 Opdr_TsoSourceSleep\TU/CharisSIL(2)/m/n/10.95 , \TU/
+CharisSIL(3)/m/n/10.95 Opdr_TsoWakeupSearch\TU/CharisSIL(2)/m/n/10.95 . Теории 
+\TU/CharisSIL(3)/m/n/10.95 Opdr_TsoDpor\TU/CharisSIL(2)/m/n/10.95 , \TU/CharisS
+IL(3)/m/n/10.95 Opdr_TsoCheckerCover \TU/CharisSIL(2)/m/n/10.95 и
+ []
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
 Package fontspec Info: 
 (fontspec)             CharisSIL-Regular scale = 0.92.
 
@@ -1713,7 +1813,7 @@ Package fontspec Info:
 (fontspec)             CharisSIL-Regular scale = 0.92.
 
 
-Overfull \hbox (17.0pt too wide) in paragraph at lines 650--651
+Overfull \hbox (17.0pt too wide) in paragraph at lines 661--662
 [][] 
  []
 
@@ -1760,12 +1860,12 @@ Package fontspec Info:
 (fontspec)             CharisSIL-Regular scale = 0.92.
 
 
-Underfull \hbox (badness 10000) in alignment at lines 707--707
+Underfull \hbox (badness 10000) in alignment at lines 718--718
 [][][] 
  []
 
 
-Overfull \hbox (17.0pt too wide) in paragraph at lines 707--708
+Overfull \hbox (17.0pt too wide) in paragraph at lines 718--719
 [][] 
  []
 
@@ -1786,21 +1886,106 @@ Package fontspec Info:
 Package fontspec Info: 
 (fontspec)             CharisSIL-Regular scale = 0.92.
 
- [10] (./opdr-isabelle.aux)
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+ [10]
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+ [11] (./opdr-isabelle.aux)
  ***********
 LaTeX2e <2025-11-01>
 L3 programming layer <2026-01-19>
  ***********
 Package rerunfilecheck Info: File `opdr-isabelle.out' has not changed.
-(rerunfilecheck)             Checksum: D8138058AFB251B500423AB20EA09903;5573.
+(rerunfilecheck)             Checksum: 7D95DB1496CC7FFBCBCFB10882CCFE0F;5754.
  ) 
 Here is how much of TeX's memory you used:
  19342 strings out of 468173
  369654 string characters out of 5435520
- 975715 words of memory out of 5000000
+ 974916 words of memory out of 5000000
  47779 multiletter control sequences out of 15000+600000
  636421 words of font info for 129 fonts, out of 8000000 for 9000
  1348 hyphenation exceptions out of 8191
  73i,8n,94p,1010b,1176s stack positions out of 10000i,1000n,20000p,200000b,200000s
 
-Output written on opdr-isabelle.pdf (10 pages).
+Output written on opdr-isabelle.pdf (11 pages).

@@ -14,12 +14,17 @@ session Opdr = "HOL-Library" +
     covers Mazurkiewicz classes whose maximal run fits in the
     fuel. The checker restores every enabled process outside the
     sleep set, and that search covers the same classes.
+    The sequential-consistency checker loop uses clock races
+    and undo, and returns the same traces as cover_search.
     TSO store buffers, flush actors, apply/undo,
     independence of TSO steps, Mazurkiewicz traces
     of TSO actor sequences, vector clocks characterizing
     TSO happens-before, sleep sets, sleep-set
     search covering TSO Mazurkiewicz classes, source sets,
-    source sets with sleep sets, and wakeup-tree search.
+    source sets with sleep sets, wakeup-tree search, and a
+    TSO checker loop that restores enabled actors, uses clock
+    races and undo, and returns the same traces as the covering
+    search.
     Finished executions of n >= 2 spinlock threads are unbounded,
     so a fixed max_steps misses some finished runs; every finished
     run of n spinlock threads leaves the counter at n; and a cycle
@@ -47,6 +52,7 @@ session Opdr = "HOL-Library" +
     Opdr_DporAux
     Opdr_DporRec
     Opdr_CheckerCover
+    Opdr_CheckerRefine
     Opdr_Tso
     Opdr_TsoIndependence
     Opdr_TsoTraces
@@ -59,7 +65,12 @@ session Opdr = "HOL-Library" +
     Opdr_TsoSourceSearch
     Opdr_TsoSourceSleep
     Opdr_TsoWakeupSearch
+    Opdr_TsoDpor
+    Opdr_TsoCheckerCover
+    Opdr_TsoCheckerRefine
     Opdr_TsoExamples
     Opdr_Examples
     Opdr_Spinlock
     Opdr_Export
+    Codegen_Z
+    Opdr_Export_Z
