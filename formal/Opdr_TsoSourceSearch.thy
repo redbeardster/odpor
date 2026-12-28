@@ -9,6 +9,25 @@ text \<open>
   maximal representative fits in the fuel.
 \<close>
 
+text \<open>
+  Файл задаёт поиск по исходному множеству без sleep-множеств.
+  Функция \<open>tso_source_dfs\<close> в каждом состоянии продолжает только
+  разрешённые акторы из переданного множества \<open>Src\<close>. Далее
+  доказывается, что найденные последовательности исполнимы и
+  максимальны, а если \<open>Src\<close> является исходным множеством в каждом
+  состоянии, поиск встречает представителя каждого класса
+  Мазуркевича, чья максимальная длина укладывается в топливо.
+\<close>
+
+text \<open>
+  Поиск в глубину по исходному множеству. В терминальном состоянии
+  возвращается пустая трасса. При нулевом топливе нетерминальное
+  состояние отсекается. Иначе объединяются продолжения по всем
+  разрешённым акторам из \<open>Src s\<close>, чей номер процесса меньше числа
+  процессов. Функция моделирует обход, который ветвится только по
+  исходным акторам.
+\<close>
+
 fun tso_source_dfs ::
   "nat \<Rightarrow> program \<Rightarrow> tso_state \<Rightarrow> (tso_state \<Rightarrow> tactor set) \<Rightarrow> tactor list set"
 where
@@ -20,10 +39,23 @@ where
                           tso_enabled P actor s \<and> actor \<in> Src s}.
              (#) actor ` tso_source_dfs fuel P (tso_exec P actor s) Src)"
 
+text \<open>
+  В терминальном состоянии поиск возвращает множество из одной
+  пустой трассы при любом топливе. Лемма фиксирует базовый случай
+  обхода.
+\<close>
+
 lemma tso_source_dfs_terminal:
   assumes "tso_terminal P s"
   shows "tso_source_dfs fuel P s Src = {[]}"
   by (cases fuel) (simp_all add: assms)
+
+text \<open>
+  Если актор разрешён, принадлежит исходному множеству и хвост найден
+  из следующего состояния, то полная последовательность принадлежит
+  поиску с увеличенным топливом. Лемма собирает найденную трассу из
+  шага и рекурсивного результата.
+\<close>
 
 lemma tso_source_dfs_mem:
   assumes en: "tso_enabled P actor s"
@@ -43,6 +75,12 @@ proof -
     using bound en src by blast
   then show ?thesis using nt by simp
 qed
+
+text \<open>
+  Каждая последовательность, возвращённая поиском, исполнима из
+  исходного состояния. Лемма отделяет синтаксически найденные трассы
+  от действительно допустимых прогонов.
+\<close>
 
 lemma tso_source_dfs_run:
   assumes "w \<in> tso_source_dfs fuel P s Src"
@@ -75,6 +113,12 @@ next
     then show ?thesis using w step by simp
   qed
 qed
+
+text \<open>
+  Каждая найденная последовательность является максимальным
+  прогоном: она исполнима и приводит в терминальное состояние. Поиск
+  возвращает только завершённые исполнения.
+\<close>
 
 lemma tso_source_dfs_maximal:
   assumes "w \<in> tso_source_dfs fuel P s Src"
@@ -112,6 +156,13 @@ next
     then show ?thesis using w fin by (simp add: tso_maximal_run_def)
   qed
 qed
+
+text \<open>
+  Если \<open>Src\<close> задаёт исходное множество в каждом состоянии и длина
+  максимального прогона не превосходит топлива, то поиск находит
+  эквивалентный максимальный прогон. Это основное покрытие обхода по
+  исходным множествам.
+\<close>
 
 lemma tso_source_dfs_covers:
   assumes src: "\<forall>s'. tso_source_set P s' (Src s')"
@@ -209,6 +260,12 @@ proof -
   show ?thesis using gen fuel max by blast
 qed
 
+text \<open>
+  Частный случай покрытия, когда исходное множество — все
+  разрешённые акторы текущего состояния. Тогда поиск без sleep-множеств
+  встречает каждый класс Мазуркевича, укладывающийся в топливо.
+\<close>
+
 theorem tso_source_dfs_covers_enabled:
   assumes fuel: "length w \<le> fuel"
     and max: "tso_maximal_run P s w"
@@ -220,6 +277,12 @@ proof -
   then show ?thesis
     by (rule tso_source_dfs_covers[OF _ fuel max])
 qed
+
+text \<open>
+  Для программы без переходов достаточно топлива не меньше меры
+  \<open>tso_measure\<close>: длина любого прогона ограничена этой мерой, поэтому
+  покрытие следует из \<open>tso_source_dfs_covers\<close>.
+\<close>
 
 corollary tso_source_dfs_covers_jump_free:
   assumes jf: "jump_free P"

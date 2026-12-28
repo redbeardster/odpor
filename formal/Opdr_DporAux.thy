@@ -12,11 +12,42 @@ text \<open>
   head is enabled at the ancestor state.
 \<close>
 
+text \<open>
+  Обзор файла. Дерево пробуждения читается через покрываемые им
+  последовательности: вставка сохраняет прежние последовательности и
+  добавляет новую, непустая покрытая последовательность начинается с
+  корня, а её хвост покрыт соответствующим ребёнком. Затем собраны
+  свойства посева и подготовки \<open>wake_ready\<close>: у открытого дерева
+  посеянный ребёнок становится листом, а шаг \<open>[p]\<close> покрыт. Для
+  обращений гонки показано, что последовательность непуста, при
+  непустом независимом префиксе имеет длину не меньше двух, а её
+  процессы из префикса встречаются в исходном прогоне. Если префикс
+  непуст, голова обращения разрешена в состоянии предка. В конце
+  вводится покрытие последовательностями \<open>seq_tree_covers\<close>: каждый
+  неотложенный прогон эквивалентен покрытой деревом трассе. Это
+  условие сильнее покрытия корнями \<open>tree_covers\<close> и нужно для
+  частичных деревьев.
+\<close>
+
+
+section \<open>Покрытие последовательностей деревом\<close>
+
+text \<open>
+  Узел покрывает последовательность \<open>p # ps\<close> тогда и только тогда,
+  когда у процесса \<open>p\<close> есть ребёнок, покрывающий хвост \<open>ps\<close>. Это
+  развёртка определения \<open>wt_covered\<close> для непустой последовательности.
+\<close>
 lemma wt_covered_cons_iff:
   "wt_covered (WNode ch) (p # ps) \<longleftrightarrow>
      (\<exists>t. ch p = Some t \<and> wt_covered t ps)"
   by (cases "ch p") simp_all
 
+
+text \<open>
+  Если дерево покрывает непустую последовательность, то голова этой
+  последовательности является корнем дерева. У листа корнями считаются
+  все процессы, у узла голова должна иметь ребёнка.
+\<close>
 lemma wt_covered_imp_root:
   assumes nonempty: "seq \<noteq> []" and cov: "wt_covered W seq"
   shows "hd seq \<in> wt_roots W"
@@ -39,6 +70,12 @@ next
   then show ?thesis using WNode seq by simp
 qed
 
+
+text \<open>
+  Если дерево покрывает \<open>p # ps\<close>, то дочернее дерево процесса \<open>p\<close>
+  покрывает хвост \<open>ps\<close>. Так покрытие целой последовательности
+  спускается к продолжению после первого шага.
+\<close>
 lemma wt_covered_imp_child:
   assumes cov: "wt_covered W (p # ps)"
   shows "wt_covered (wt_child W p) ps"
@@ -60,6 +97,11 @@ next
   qed
 qed
 
+
+text \<open>
+  Обратное направление: если у узла есть ребёнок процесса \<open>p\<close> и этот
+  ребёнок покрывает \<open>ps\<close>, то сам узел покрывает \<open>p # ps\<close>.
+\<close>
 lemma wt_child_covered_imp:
   assumes node: "W = WNode ch"
     and some: "ch p = Some t"
@@ -67,6 +109,12 @@ lemma wt_child_covered_imp:
   shows "wt_covered W (p # ps)"
   using node some cov by simp
 
+
+text \<open>
+  После вставки последовательности \<open>p # rest\<close> дочернее дерево
+  процесса \<open>p\<close> покрывает хвост \<open>rest\<close>. Вставка записывает всю
+  последовательность, поэтому хвост оказывается в ребёнке головы.
+\<close>
 lemma wt_insert_covers_child_tail:
   assumes seq: "seq = p # rest"
   shows "wt_covered (wt_child (wt_insert seq W) p) rest"
@@ -78,11 +126,22 @@ proof -
   show ?thesis by (rule wt_covered_imp_child[OF cov'])
 qed
 
+
+text \<open>
+  Вставка последовательности сохраняет покрытие всех ранее покрытых
+  последовательностей. Дерево только расширяется.
+\<close>
 lemma wt_insert_preserves_covered:
   assumes "wt_covered W seq'"
   shows "wt_covered (wt_insert seq W) seq'"
   by (rule wt_covered_insert_mono[OF assms])
 
+
+text \<open>
+  Пакетная вставка гонок \<open>insert_races_at\<close> сохраняет покрытие любой
+  ранее покрытой последовательности. Каждая локальная вставка
+  сохраняет покрытие, а негоночные элементы список не меняют дерево.
+\<close>
 lemma insert_races_at_preserves_covered:
   assumes cov: "wt_covered W seq"
   shows "wt_covered (insert_races_at d rs W) seq"
@@ -106,6 +165,12 @@ next
   then show ?case by simp
 qed
 
+
+text \<open>
+  Если в списке гонок есть пара \<open>(d, seq)\<close>, то после
+  \<open>insert_races_at d\<close> дерево покрывает \<open>seq\<close>. Локальная гонка
+  действительно записывается в текущий узел.
+\<close>
 lemma insert_races_at_covers_local:
   assumes mem: "(d, seq) \<in> set rs"
   shows "wt_covered (insert_races_at d rs W) seq"
@@ -155,6 +220,13 @@ next
   qed
 qed
 
+
+text \<open>
+  После удаления спящих корней узел покрывает непустую
+  последовательность тогда и только тогда, когда её голова не спит и
+  исходный узел покрывал эту последовательность. Сон отсекает ветви,
+  которые поиск и так не должен начинать.
+\<close>
 lemma wt_remove_sleeping_node_covered_iff:
   assumes nonempty: "seq \<noteq> []"
   shows "wt_covered (wt_remove_sleeping Sleep (WNode ch)) seq \<longleftrightarrow>
@@ -178,6 +250,14 @@ proof -
   qed
 qed
 
+
+section \<open>Посев открытого дерева и листья детей\<close>
+
+text \<open>
+  Если дерево открыто, то после вставки одиночной последовательности
+  \<open>[p]\<close> ребёнок процесса \<open>p\<close> становится листом. У открытого узла
+  ребёнка ещё не было, а вставка пустого хвоста закрывает его листом.
+\<close>
 lemma wt_insert_singleton_child_leaf:
   assumes openW: "wt_open W"
   shows "wt_child (wt_insert [p] W) p = WLeaf"
@@ -191,10 +271,18 @@ next
   then show ?thesis using WNode none by simp
 qed
 
+
+text \<open>Вставка пустой последовательности в любое дерево даёт лист.\<close>
 lemma wt_insert_nil_always_leaf:
   "wt_insert [] t = WLeaf"
   by (cases t) simp_all
 
+
+text \<open>
+  Вставка одиночной последовательности \<open>[q]\<close> не меняет ребёнка
+  другого процесса \<open>p\<close>. Посев одного корня не затрагивает чужие
+  поддеревья.
+\<close>
 lemma wt_insert_other_child:
   assumes ne: "q \<noteq> p"
   shows "wt_child (wt_insert [q] W) p = wt_child W p"
@@ -206,6 +294,11 @@ next
   show ?thesis using WNode ne by (cases "ch p") simp_all
 qed
 
+
+text \<open>
+  После вставки \<open>[q]\<close> ребёнок процесса \<open>q\<close> всегда лист, даже если
+  дерево не было открытым: хвост пуст, поэтому ребёнок закрывается.
+\<close>
 lemma wt_insert_singleton_makes_leaf:
   "wt_child (wt_insert [q] W) q = WLeaf"
 proof (cases W)
@@ -218,6 +311,12 @@ next
   then show ?thesis using WNode by simp
 qed
 
+
+text \<open>
+  Если ребёнок процесса уже лист, посев любого списка сохраняет это
+  свойство. Лист при вставке не меняется, а чужая вставка ребёнка не
+  трогает.
+\<close>
 lemma wt_seed_preserves_leaf_child:
   assumes leaf: "wt_child W p = WLeaf"
   shows "wt_child (wt_seed ps W) p = WLeaf"
@@ -245,6 +344,12 @@ next
   then show ?case by (simp add: wt_seed_def)
 qed
 
+
+text \<open>
+  Если у узла ребёнок процесса \<open>p\<close> отсутствует или уже лист, и \<open>p\<close>
+  входит в список посева, то после посева ребёнок \<open>p\<close> становится
+  листом. Это шаг индукции для посева открытого узла.
+\<close>
 lemma wt_seed_node_child_leaf:
   assumes ready: "ch p = None \<or> wt_child (WNode ch) p = WLeaf"
     and pin: "p \<in> set ps"
@@ -292,6 +397,13 @@ next
   qed
 qed
 
+
+text \<open>
+  Посев списка в открытое дерево делает листом ребёнка каждого
+  посеянного процесса. Поэтому после подготовки открытого дерева
+  рекурсия поиска начинается с листа, который покрывает все
+  продолжения.
+\<close>
 lemma wt_seed_open_child_leaf:
   assumes openW: "wt_open W" and pin: "p \<in> set ps"
   shows "wt_child (wt_seed ps W) p = WLeaf"
@@ -309,6 +421,12 @@ next
   then show ?thesis using WNode by simp
 qed
 
+
+text \<open>
+  Если исходное дерево открыто, процесс разрешён и не спит, то после
+  \<open>wake_ready\<close> его ребёнок — лист. Подготовка сначала удаляет спящих,
+  затем сеет бодрствующие разрешённые процессы.
+\<close>
 lemma wake_ready_open_child_leaf:
   assumes openW: "wt_open W"
     and en: "enabled P p s"
@@ -328,6 +446,12 @@ proof -
   then show ?thesis using ready by simp
 qed
 
+
+text \<open>
+  При тех же условиях подготовленное дерево покрывает одношаговую
+  последовательность \<open>[p]\<close>. Посев записывает каждый такой процесс
+  как корень с листовым ребёнком.
+\<close>
 lemma wake_ready_open_covers_step:
   assumes openW: "wt_open W"
     and en: "enabled P p s"
@@ -347,6 +471,12 @@ proof -
   then show ?thesis using ready by simp
 qed
 
+
+text \<open>
+  Подготовка \<open>wake_ready\<close> сохраняет покрытие последовательности, если
+  последовательность пуста или её голова не спит. Сначала покрытие
+  переживает удаление спящих, затем посев, если дерево открыто.
+\<close>
 lemma wake_ready_preserves_covered:
   assumes cov: "wt_covered W seq"
     and awake: "seq = [] \<or> hd seq \<notin> Sleep"
@@ -372,10 +502,22 @@ proof -
   qed
 qed
 
+
+section \<open>Форма последовательности обращения гонки\<close>
+
+text \<open>
+  Последовательность обращения непуста, поэтому у неё есть голова и
+  хвост. Это позволяет говорить о первом процессе обращения.
+\<close>
 lemma reversal_seq_hd_exists:
   "\<exists>p rest. reversal_seq es i q = p # rest"
   using reversal_seq_nonempty[of es i q] by (cases "reversal_seq es i q") auto
 
+
+text \<open>
+  Если список независимых индексов непуст, длина обращения не меньше
+  двух: к процессам префикса добавляется гоняющийся процесс.
+\<close>
 lemma reversal_seq_length_ge_two:
   assumes "notdep_indices es i \<noteq> []"
   shows "2 \<le> length (reversal_seq es i q)"
@@ -388,12 +530,24 @@ proof -
   then show ?thesis using len by simp
 qed
 
+
+text \<open>
+  Если обращение записано как \<open>p # rest\<close> и имеет длину не меньше
+  двух, то хвост \<open>rest\<close> непуст. Такой хвост и делает дочернее дерево
+  частичным после вставки.
+\<close>
 lemma reversal_seq_tail_nonempty:
   assumes seq: "reversal_seq es i q = p # rest"
     and two: "2 \<le> length (reversal_seq es i q)"
   shows "rest \<noteq> []"
   using seq two by auto
 
+
+text \<open>
+  Процесс события с независимым индексом совпадает с процессом на той
+  же позиции исходного прогона. Воспроизведение сохраняет номера
+  процессов.
+\<close>
 lemma reversal_notdep_pid:
   assumes r0: "replay0 P s w = Some es"
     and kin: "k \<in> set (notdep_indices es i)"
@@ -407,6 +561,12 @@ proof -
   show ?thesis by (rule replay0_nth_pid[OF r0 kw])
 qed
 
+
+text \<open>
+  Все процессы префикса обращения, то есть \<open>butlast\<close> последовательности,
+  встречаются в исходном прогоне. Префикс состоит из процессов более
+  поздних независимых событий этой же трассы.
+\<close>
 lemma reversal_seq_pids:
   assumes r0: "replay0 P s w = Some es"
   shows "set (butlast (reversal_seq es i q)) \<subseteq> set w"
@@ -431,6 +591,15 @@ proof (rule subsetI)
   then show "p \<in> set w" using pid \<open>ev_pid (es ! k) = w ! k\<close> by simp
 qed
 
+
+text \<open>
+  Если независимый префикс непуст, обращение имеет длину не меньше
+  двух, и выполнены обычные условия гонки, то голова обращения
+  разрешена в состоянии предка после префикса \<open>take i w\<close>. Условие
+  \<open>notdep_indices \<noteq> []\<close> позволяет применить общую лемму
+  \<open>reversal_head_enabled_before\<close> без отдельной проверки операции
+  мьютекса.
+\<close>
 lemma reversal_head_enabled_long:
   assumes r0: "replay0 P s0 w = Some es"
     and nr: "next_race es i q a"
@@ -454,15 +623,39 @@ proof -
     by (rule reversal_head_enabled_before[OF r0 nr run_w en_q np_q head ready])
 qed
 
+
+text \<open>
+  После вставки последовательности обращения дерево покрывает эту
+  последовательность. Это частный случай покрытия вставленной
+  последовательности.
+\<close>
 lemma reversal_insert_covers:
   shows "wt_covered (wt_insert (reversal_seq es i q) W) (reversal_seq es i q)"
   by (rule wt_covered_insert)
 
+
+text \<open>
+  Если обращение начинается с процесса \<open>p\<close>, то после вставки ребёнок
+  \<open>p\<close> покрывает хвост обращения. Продолжение после первого шага
+  обращения записано в дочернем дереве.
+\<close>
 lemma reversal_insert_covers_tail:
   assumes seq: "reversal_seq es i q = p # rest"
   shows "wt_covered (wt_child (wt_insert (reversal_seq es i q) W) p) rest"
   by (rule wt_insert_covers_child_tail[OF seq])
 
+
+section \<open>Покрытие дерева последовательностями\<close>
+
+text \<open>
+  Дерево покрывает состояние последовательностями, если каждый
+  непустой прогон либо отложен сном, либо эквивалентен непустой
+  трассе, которая начинается с бодрствующего процесса и целиком
+  покрыта деревом. В отличие от \<open>tree_covers\<close>, здесь требуется не
+  только стартовый корень, но и покрытие всей последовательности.
+  Это условие нужно для частичных деревьев, где корень есть, а
+  продолжения ограничены.
+\<close>
 definition seq_tree_covers ::
   "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> wtree \<Rightarrow> bool" where
   "seq_tree_covers P s Sleep W \<longleftrightarrow>
@@ -471,6 +664,12 @@ definition seq_tree_covers ::
         (\<exists>w'. trace_equiv P s w w' \<and> w' \<noteq> [] \<and>
            hd w' \<notin> Sleep \<and> wt_covered W w'))"
 
+
+text \<open>
+  Покрытие последовательностями влечёт покрытие корнями
+  \<open>tree_covers\<close>. Голова покрытой трассы является бодрствующим
+  корнем и разрешена, потому что эквивалентный прогон успешен.
+\<close>
 lemma seq_tree_covers_imp_tree_covers:
   assumes cov: "seq_tree_covers P s Sleep W"
   shows "tree_covers P s Sleep W"
@@ -518,6 +717,11 @@ proof -
   show ?thesis using rem by (simp add: tree_covers_def)
 qed
 
+
+text \<open>
+  Вставка последовательности сохраняет покрытие последовательностями:
+  ранее покрытые трассы остаются покрытыми.
+\<close>
 lemma seq_tree_covers_insert:
   assumes cov: "seq_tree_covers P s Sleep W"
   shows "seq_tree_covers P s Sleep (wt_insert seq W)"
@@ -547,6 +751,11 @@ proof (unfold seq_tree_covers_def, intro allI impI)
   qed
 qed
 
+
+text \<open>
+  Пакетная вставка гонок сохраняет покрытие последовательностями по
+  той же причине: покрытие прежних последовательностей не теряется.
+\<close>
 lemma seq_tree_covers_insert_races:
   assumes cov: "seq_tree_covers P s Sleep W"
   shows "seq_tree_covers P s Sleep (insert_races_at d rs W)"
@@ -576,6 +785,13 @@ proof (unfold seq_tree_covers_def, intro allI impI)
   qed
 qed
 
+
+text \<open>
+  Подготовка открытого дерева даёт покрытие последовательностями.
+  Если голова прогона спит, прогон отложен; иначе подготовленное
+  дерево покрывает весь прогон, потому что ребёнок головы — лист и
+  покрывает любой хвост.
+\<close>
 lemma open_seq_tree_covers:
   assumes openW: "wt_open W"
   shows "seq_tree_covers P s Sleep (wake_ready P s Sleep W)"

@@ -9,12 +9,35 @@ text \<open>
   a flush writes the variable at the head of the local buffer.
 \<close>
 
+text \<open>
+  Структура файла. Сначала исполнение распространяется на конкатенацию
+  последовательностей, и вводятся корректный прогон и совпадение исходов.
+  Затем задаются соседняя перестановка независимых акторов и отношение
+  Мазуркевича. Доказывается, что эквивалентные трассы дают одно конечное
+  состояние, и что отношение является эквивалентностью, совместимой с
+  продолжением. В конце приведены примеры: независимые записи можно
+  переставить, а конфликтующие сбросы дают разную память.
+\<close>
+
+section \<open>Исполнение последовательностей акторов\<close>
+
+text \<open>
+  Исполнение конкатенации: сначала исполняется префикс, затем суффикс из
+  полученного состояния. Если префикс неуспешен, вся последовательность
+  неуспешна. Лемма нужна, чтобы рассуждать о кусках трассы.
+\<close>
+
 lemma tso_run_append:
   "tso_run P s (u @ v) =
      (case tso_run P s u of
         None \<Rightarrow> None
       | Some s' \<Rightarrow> tso_run P s' v)"
   by (induct u arbitrary: s) (auto split: option.splits)
+
+text \<open>
+  Исполнение последовательности с одним добавленным актором: после успешного
+  префикса выполняется последний шаг. Это частный случай конкатенации.
+\<close>
 
 lemma tso_run_snoc:
   "tso_run P s (u @ [actor]) =
@@ -23,11 +46,33 @@ lemma tso_run_snoc:
       | Some s' \<Rightarrow> tso_step P actor s')"
   by (simp add: tso_run_append split: option.splits)
 
+text \<open>
+  Корректный прогон: исполнение последовательности из состояния \<open>s\<close>
+  определено. Некорректный прогон обрывается на первом невозможном шаге.
+\<close>
+
 definition tso_valid_run :: "program \<Rightarrow> tso_state \<Rightarrow> tactor list \<Rightarrow> bool" where
   "tso_valid_run P s w \<longleftrightarrow> tso_run P s w \<noteq> None"
 
+text \<open>
+  Две последовательности имеют один исход, если их исполнения из одного
+  состояния дают одно и то же значение, включая случай неуспеха.
+  Дальше в развитии модели определение не используется; совпадение
+  успешных исходов доказывается отдельно через эквивалентность трасс.
+\<close>
+
 definition tso_same_outcome :: "program \<Rightarrow> tso_state \<Rightarrow> tactor list \<Rightarrow> tactor list \<Rightarrow> bool" where
   "tso_same_outcome P s u v \<longleftrightarrow> tso_run P s u = tso_run P s v"
+
+section \<open>Соседняя перестановка и эквивалентность трасс\<close>
+
+text \<open>
+  Соседняя перестановка: если после префикса \<open>u\<close> состояние \<open>s'\<close>, акторы
+  \<open>A\<close> и \<open>B\<close> независимы и оба разрешены, то последовательности с порядком
+  \<open>A\<close> затем \<open>B\<close> и с порядком \<open>B\<close> затем \<open>A\<close> связаны этим отношением.
+  Независимость проверяется именно в состоянии после префикса, потому что
+  она зависит от буферов.
+\<close>
 
 inductive tso_adjacent_swap :: "program \<Rightarrow> tso_state \<Rightarrow> tactor list \<Rightarrow> tactor list \<Rightarrow> bool" where
   swap:
@@ -37,12 +82,29 @@ inductive tso_adjacent_swap :: "program \<Rightarrow> tso_state \<Rightarrow> ta
        tso_enabled P B s' \<rbrakk>
      \<Longrightarrow> tso_adjacent_swap P s (u @ [A, B] @ v) (u @ [B, A] @ v)"
 
+text \<open>
+  Эквивалентность Мазуркевича: рефлексивно-транзитивное замыкание соседней
+  перестановки. Две трассы эквивалентны, если одну можно получить из другой
+  конечным числом перестановок независимых соседей.
+\<close>
+
 definition tso_trace_equiv :: "program \<Rightarrow> tso_state \<Rightarrow> tactor list \<Rightarrow> tactor list \<Rightarrow> bool" where
   "tso_trace_equiv P s = rtranclp (tso_adjacent_swap P s)"
+
+text \<open>
+  Идентификатор процесса актора: и шаг процесса, и его сброс относятся к
+  одному и тому же \<open>pid\<close>. Нужен, чтобы ограничить акторов числом процессов
+  программы.
+\<close>
 
 fun tso_actor_pid :: "tactor \<Rightarrow> pid" where
   "tso_actor_pid (AProc p) = p"
 | "tso_actor_pid (AFlush p) = p"
+
+text \<open>
+  Если шаг актора определён, идентификатор его процесса меньше числа
+  процессов программы. И процесс, и сброс требуют этой границы.
+\<close>
 
 lemma tso_step_actor_bound:
   assumes "tso_step P actor s = Some s'"
@@ -58,6 +120,11 @@ next
   then have "p < n_procs P" using assms by (auto simp: tso_step_flush_some_iff)
   then show ?thesis using AFlush by simp
 qed
+
+text \<open>
+  В успешном прогоне каждый актор последовательности принадлежит программе.
+  Доказательство идёт индукцией по списку акторов.
+\<close>
 
 lemma tso_run_actor_bound:
   assumes "tso_run P s w = Some s'"
@@ -76,6 +143,14 @@ next
     by (rule Cons.hyps[OF rest])
   ultimately show ?case by simp
 qed
+
+section \<open>Сохранение исхода при перестановке\<close>
+
+text \<open>
+  Если соседняя перестановка связывает две последовательности и первая
+  успешно исполняется до \<open>sf\<close>, то вторая тоже доходит до \<open>sf\<close>. Это прямое
+  следствие ромбовидного свойства \<open>tso_diamond\<close>.
+\<close>
 
 lemma tso_adjacent_swap_run:
   assumes sw: "tso_adjacent_swap P s w1 w2"
@@ -116,9 +191,20 @@ proof cases
   then show ?thesis using swap by simp
 qed
 
+text \<open>
+  Соседняя перестановка сохраняет корректность прогона: если исходная
+  последовательность исполнима, то и переставленная исполнима.
+\<close>
+
 lemma tso_adjacent_swap_valid:
   "tso_adjacent_swap P s w1 w2 \<Longrightarrow> tso_valid_run P s w1 \<Longrightarrow> tso_valid_run P s w2"
   by (auto simp: tso_valid_run_def dest: tso_adjacent_swap_run)
+
+text \<open>
+  Эквивалентные трассы имеют один исход: если первая успешно доходит до
+  \<open>sf\<close>, то вторая доходит до того же состояния. Доказательство индукцией
+  по цепочке соседних перестановок.
+\<close>
 
 theorem tso_trace_equiv_same_outcome:
   assumes "tso_trace_equiv P s w1 w2"
@@ -135,6 +221,11 @@ next
     using tso_adjacent_swap_run by blast
 qed
 
+text \<open>
+  Если две эквивалентные трассы успешно исполнились, их конечные состояния
+  совпадают по всем проекциям. Это следует из совпадения исходов.
+\<close>
+
 theorem tso_trace_equiv_preserves_final:
   assumes "tso_trace_equiv P s w1 w2"
     and "tso_run P s w1 = Some sf"
@@ -143,6 +234,13 @@ theorem tso_trace_equiv_preserves_final:
          towner_of sf = towner_of sf' \<and> tpc_of sf = tpc_of sf' \<and>
          tbuf_of sf = tbuf_of sf'"
   using assms tso_trace_equiv_same_outcome by auto
+
+section \<open>Эквивалентность как отношение и совместимость с продолжением\<close>
+
+text \<open>
+  Соседняя перестановка симметрична: перестановка \<open>A\<close> и \<open>B\<close> обратно
+  переставляет \<open>B\<close> и \<open>A\<close>. Используется симметрия независимости.
+\<close>
 
 lemma tso_adjacent_swap_sym:
   assumes "tso_adjacent_swap P s u v"
@@ -162,9 +260,19 @@ proof cases
   then show ?thesis using swap by simp
 qed
 
+text \<open>
+  Эквивалентность трасс рефлексивна: каждая последовательность эквивалентна
+  самой себе.
+\<close>
+
 lemma tso_trace_equiv_refl:
   "tso_trace_equiv P s w w"
   unfolding tso_trace_equiv_def by (rule rtranclp.rtrancl_refl)
+
+text \<open>
+  Эквивалентность трасс симметрична. Цепочка перестановок обращается с
+  помощью симметрии соседней перестановки.
+\<close>
 
 lemma tso_trace_equiv_sym:
   assumes "tso_trace_equiv P s u v"
@@ -183,10 +291,21 @@ next
     by (rule rtranclp_trans)
 qed
 
+text \<open>
+  Эквивалентность трасс транзитивна, потому что это рефлексивно-транзитивное
+  замыкание.
+\<close>
+
 lemma tso_trace_equiv_trans:
   assumes "tso_trace_equiv P s u v" and "tso_trace_equiv P s v w"
   shows "tso_trace_equiv P s u w"
   using assms unfolding tso_trace_equiv_def by (rule rtranclp_trans)
+
+text \<open>
+  Соседнюю перестановку можно выполнить после общего исполнимого префикса:
+  если суффиксы связаны перестановкой из состояния после префикса, то
+  полные последовательности связаны перестановкой из исходного состояния.
+\<close>
 
 lemma tso_adjacent_swap_append_left:
   assumes run_u: "tso_run P s u = Some s'"
@@ -207,6 +326,11 @@ proof cases
   then show ?thesis using swap by simp
 qed
 
+text \<open>
+  Эквивалентность суффиксов после исполнимого префикса поднимается до
+  эквивалентности полных последовательностей.
+\<close>
+
 lemma tso_trace_equiv_append_left:
   assumes run_u: "tso_run P s u = Some s'"
     and eqv: "tso_trace_equiv P s' v v'"
@@ -225,6 +349,11 @@ next
   show ?case by (rule rtranclp_trans[OF step.hyps(3) yz])
 qed
 
+text \<open>
+  Общий первый шаг сохраняет эквивалентность хвостов. Это частный случай
+  добавления префикса длины один.
+\<close>
+
 lemma tso_trace_equiv_cons:
   assumes step: "tso_step P actor s = Some s'"
     and eqv: "tso_trace_equiv P s' v v'"
@@ -236,10 +365,19 @@ proof -
   then show ?thesis by simp
 qed
 
+text \<open>
+  Соседняя перестановка сохраняет длину последовательности: меняется только
+  порядок двух соседних акторов.
+\<close>
+
 lemma tso_adjacent_swap_length:
   assumes "tso_adjacent_swap P s u v"
   shows "length u = length v"
   using assms by (cases) simp
+
+text \<open>
+  Эквивалентные трассы имеют одинаковую длину.
+\<close>
 
 lemma tso_trace_equiv_length:
   assumes "tso_trace_equiv P s u v"
@@ -257,6 +395,14 @@ proof -
   qed
 qed
 
+section \<open>Примеры: независимые записи и конфликтующие сбросы\<close>
+
+text \<open>
+  Пример программы store buffering: два процесса, каждый пишет свою
+  переменную и читает чужую. На нём проверяется, что две начальные записи
+  независимы и их можно переставить.
+\<close>
+
 definition prog_tso_sb_writes :: program where
   "prog_tso_sb_writes =
      \<lparr> n_procs = 2,
@@ -266,6 +412,12 @@ definition prog_tso_sb_writes :: program where
        code = (\<lambda>p. if p = 0 then [WriteConst 0 1, Read 1 0]
                    else if p = 1 then [WriteConst 1 1, Read 0 0]
                    else []) \<rparr>"
+
+text \<open>
+  Пример программы с конфликтующими сбросами: два процесса пишут разные
+  значения в одну переменную. После обеих записей сбросы обращаются к
+  одной ячейке памяти и потому не независимы.
+\<close>
 
 definition prog_tso_conflict_flushes :: program where
   "prog_tso_conflict_flushes =
@@ -277,16 +429,30 @@ definition prog_tso_conflict_flushes :: program where
                    else if p = 1 then [WriteConst 0 2]
                    else []) \<rparr>"
 
+text \<open>
+  В начальном состоянии программы store buffering оба процесса разрешены:
+  каждый может выполнить свою первую запись.
+\<close>
+
 lemma tso_sb_writes_enabled:
   "tso_enabled prog_tso_sb_writes (AProc 0) initial_tso_state \<and>
    tso_enabled prog_tso_sb_writes (AProc 1) initial_tso_state"
   by (simp add: prog_tso_sb_writes_def initial_tso_state_def tso_enabled_def
         tso_next_op_def tso_enabled_op.simps op_wf_def)
 
+text \<open>
+  Начальные записи двух процессов в примере store buffering независимы.
+\<close>
+
 lemma tso_sb_writes_independent:
   "tso_independent prog_tso_sb_writes initial_tso_state (AProc 0) (AProc 1)"
   by (rule two_tso_writes_independent)
     (simp_all add: prog_tso_sb_writes_def initial_tso_state_def tso_next_op_def)
+
+text \<open>
+  Две начальные записи примера store buffering можно переставить как
+  соседние акторы.
+\<close>
 
 lemma tso_sb_write_swap:
   "tso_adjacent_swap prog_tso_sb_writes initial_tso_state
@@ -305,10 +471,20 @@ proof -
   then show ?thesis by simp
 qed
 
+text \<open>
+  Переставленные начальные записи примера store buffering эквивалентны
+  как трассы.
+\<close>
+
 lemma tso_sb_write_swap_equiv:
   "tso_trace_equiv prog_tso_sb_writes initial_tso_state
      [AProc 0, AProc 1] [AProc 1, AProc 0]"
   using tso_sb_write_swap unfolding tso_trace_equiv_def by (rule r_into_rtranclp)
+
+text \<open>
+  Оба порядка начальных записей store buffering дают одно исполнение.
+  Это иллюстрация сохранения исхода при эквивалентности трасс.
+\<close>
 
 lemma tso_sb_write_swap_same_outcome:
   "tso_run prog_tso_sb_writes initial_tso_state [AProc 0, AProc 1] =
@@ -325,10 +501,20 @@ proof -
     by simp
 qed
 
+text \<open>
+  В примере конфликтующих сбросов обе записи исполнимы из начального
+  состояния.
+\<close>
+
 lemma tso_conflict_writes_run:
   "tso_run prog_tso_conflict_flushes initial_tso_state [AProc 0, AProc 1] \<noteq> None"
   by (simp add: prog_tso_conflict_flushes_def initial_tso_state_def tso_step_def
         tso_next_op_def tso_enabled_op.simps op_wf_def)
+
+text \<open>
+  После обеих записей сбросы двух процессов не независимы: оба пишут
+  переменную 0, оба являются глобальными записями и не локальны.
+\<close>
 
 lemma tso_conflict_flushes_not_independent:
   "\<not> tso_independent prog_tso_conflict_flushes
@@ -364,17 +550,33 @@ proof -
   then show ?thesis by (simp add: tso_independent_def)
 qed
 
+text \<open>
+  Если после записей сначала сбросить процесс 0, а затем процесс 1, в
+  памяти переменной 0 остаётся значение 2.
+\<close>
+
 lemma tso_conflict_flush_order_mem01:
   "tmem_of (the (tso_run prog_tso_conflict_flushes initial_tso_state
       [AProc 0, AProc 1, AFlush 0, AFlush 1])) 0 = 2"
   by (simp add: prog_tso_conflict_flushes_def initial_tso_state_def tso_step_def
         tso_next_op_def tso_enabled_op.simps op_wf_def tso_flush_def)
 
+text \<open>
+  Если сначала сбросить процесс 1, а затем процесс 0, в памяти остаётся
+  значение 1. Порядок конфликтующих сбросов влияет на исход.
+\<close>
+
 lemma tso_conflict_flush_order_mem10:
   "tmem_of (the (tso_run prog_tso_conflict_flushes initial_tso_state
       [AProc 0, AProc 1, AFlush 1, AFlush 0])) 0 = 1"
   by (simp add: prog_tso_conflict_flushes_def initial_tso_state_def tso_step_def
         tso_next_op_def tso_enabled_op.simps op_wf_def tso_flush_def)
+
+text \<open>
+  Два порядка конфликтующих сбросов дают разные исполнения. Поэтому их
+  нельзя считать эквивалентными трассами: независимости нет, и ромб не
+  применим.
+\<close>
 
 lemma tso_conflict_flush_orders_differ:
   "tso_run prog_tso_conflict_flushes initial_tso_state [AProc 0, AProc 1, AFlush 0, AFlush 1] \<noteq>

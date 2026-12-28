@@ -13,42 +13,108 @@ text \<open>
   the covered class was already explored by the sleeping sibling.
 \<close>
 
+text \<open>
+  Обзор файла. Сначала вводятся предикат открытости дерева пробуждения
+  \<open>wt_open\<close> и извлечение дочернего дерева \<open>wt_child\<close>. Затем задаются
+  список посева \<open>wake_seed_list\<close> и подготовка дерева \<open>wake_ready\<close>:
+  открытое дерево заполняется всеми разрешёнными процессами вне множества
+  сна, как это делает проверщик. Поиск \<open>wake_explore\<close> идёт по корням готового
+  дерева и на открытом дереве совпадает с поиском со множествами сна
+  \<open>sleep_explore\<close>, поэтому покрывает классы Мазуркевича. В конце
+  программа \<open>prog_conflict_writes\<close> показывает, что после сна одного
+  процесса оставшиеся бодрствующие процессы могут не образовывать
+  исходное множество: покрытый класс уже исследовал спящий сосед.
+\<close>
+
+section \<open>Открытость дерева и подготовка к поиску\<close>
+
+text \<open>
+  Дерево \<open>W\<close> открыто, если это лист \<open>WLeaf\<close> либо узел без детей.
+  Открытое дерево ещё не ограничивает продолжения: лист покрывает любую
+  последовательность, а пустой узел после посева получает все нужные
+  корни. Предикат нужен, чтобы отличить дерево, с которого поиск может
+  начать полный обход, от частичного дерева, оставленного длинным
+  обращением гонки.
+\<close>
 fun wt_open :: "wtree \<Rightarrow> bool" where
   "wt_open WLeaf = True"
 | "wt_open (WNode ch) = (\<forall>p. ch p = None)"
 
+text \<open>
+  Дочернее дерево процесса \<open>p\<close>. У листа ребёнок снова лист; у узла —
+  записанный ребёнок, а при его отсутствии пустое дерево \<open>wt_empty\<close>.
+  Рекурсия поиска после шага процесса \<open>p\<close> продолжается именно в этом
+  дереве.
+\<close>
 fun wt_child :: "wtree \<Rightarrow> pid \<Rightarrow> wtree" where
   "wt_child WLeaf _ = WLeaf"
 | "wt_child (WNode ch) p = (case ch p of None \<Rightarrow> wt_empty | Some t \<Rightarrow> t)"
 
+text \<open>
+  Список процессов в порядке \<open>proc_order\<close>, которые разрешены в состоянии
+  \<open>s\<close> и не входят в множество сна \<open>Sleep\<close>. Это кандидаты для посева
+  открытого дерева: проверщик заполняет пустое дерево пробуждения всеми
+  бодрствующими разрешёнными процессами.
+\<close>
 definition wake_seed_list :: "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> pid list" where
   "wake_seed_list P s Sleep =
      [p\<leftarrow>proc_order P. enabled P p s \<and> p \<notin> Sleep]"
 
+text \<open>
+  Подготовка дерева к обходу в текущем состоянии. Сначала из дерева
+  удаляются корни спящих процессов. Если получившееся дерево открыто,
+  в него сеются все процессы из \<open>wake_seed_list\<close>; иначе дерево
+  оставляют как есть, сохраняя уже записанные частичные ветви.
+  Так пустое дерево, включая дочерний лист, получает все бодрствующие
+  разрешённые процессы.
+\<close>
 definition wake_ready :: "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> wtree \<Rightarrow> wtree" where
   "wake_ready P s Sleep W =
      (let W' = wt_remove_sleeping Sleep W in
       if wt_open W' then wt_seed (wake_seed_list P s Sleep) W' else W')"
 
+text \<open>
+  Технические леммы об открытости: лист, пустое дерево, сохранение
+  открытости при удалении спящих и при вставке, а также открытость
+  детей. Они нужны, чтобы подготовка \<open>wake_ready\<close> из открытого дерева
+  снова давала открытых детей, и поиск мог совпасть с поиском со
+  множествами сна.
+\<close>
+
+text \<open>Лист \<open>WLeaf\<close> открыт: он покрывает любую последовательность.\<close>
 lemma wt_open_leaf: "wt_open WLeaf"
   by simp
 
+text \<open>Пустое дерево \<open>wt_empty\<close> открыто: у него нет детей.\<close>
 lemma wt_open_empty: "wt_open wt_empty"
   by (simp add: wt_empty_def)
 
+text \<open>
+  Удаление спящих корней сохраняет открытость. Если дерево было
+  открытым, после удаления оно остаётся открытым, и его можно сеять.
+\<close>
 lemma wt_remove_sleeping_open:
   assumes "wt_open W"
   shows "wt_open (wt_remove_sleeping Sleep W)"
   using assms by (cases W) simp_all
 
+text \<open>
+  Вставка любой последовательности в лист оставляет лист. Лист уже
+  покрывает всё, поэтому вставка его не меняет.
+\<close>
 lemma wt_insert_leaf_any: "wt_insert seq WLeaf = WLeaf"
   by (cases seq) simp_all
 
+text \<open>
+  Вставка пустой последовательности в открытое дерево даёт лист.
+  Пустая вставка закрывает узел, превращая его в лист.
+\<close>
 lemma wt_insert_nil_open:
   assumes "wt_open W"
   shows "wt_insert [] W = WLeaf"
   using assms by (cases W) simp_all
 
+text \<open>Посев любого списка в лист оставляет лист.\<close>
 lemma wt_seed_leaf: "wt_seed ps WLeaf = WLeaf"
 proof (induct ps)
   case Nil
@@ -60,14 +126,24 @@ next
   then show ?case using Cons.hyps by (simp add: wt_insert_leaf_any)
 qed
 
+text \<open>Ребёнок листа по любому процессу снова лист.\<close>
 lemma wt_child_leaf: "wt_child WLeaf p = WLeaf"
   by simp
 
+text \<open>
+  У открытого дерева ребёнок любого процесса открыт: у листа это лист,
+  у пустого узла — пустое дерево \<open>wt_empty\<close>.
+\<close>
 lemma wt_open_children:
   assumes "wt_open W"
   shows "wt_open (wt_child W p)"
   using assms by (cases W) (simp_all add: wt_empty_def)
 
+text \<open>
+  Если у дерева все дети открыты, то после вставки одиночной
+  последовательности \<open>[q]\<close> все дети снова открыты. Вставка \<open>[q]\<close>
+  делает ребёнка \<open>q\<close> листом и не портит остальных детей.
+\<close>
 lemma wt_insert_singleton_children_open:
   assumes kids: "\<forall>r. wt_open (wt_child W r)"
   shows "wt_open (wt_child (wt_insert [q] W) p)"
@@ -105,6 +181,11 @@ next
   qed
 qed
 
+text \<open>
+  Посев списка процессов сохраняет открытость детей, если она была
+  у исходного дерева. Посев — это последовательная вставка одиночных
+  последовательностей.
+\<close>
 lemma wt_seed_children_open:
   assumes kids: "\<forall>r. wt_open (wt_child W r)"
   shows "wt_open (wt_child (wt_seed ps W) p)"
@@ -125,6 +206,12 @@ next
   then show ?case using Cons.hyps[OF kids_ins] by simp
 qed
 
+text \<open>
+  Множество элементов \<open>wake_seed_list\<close> совпадает с множеством
+  разрешённых процессов вне сна. Это связывает список посева с
+  множеством, которое поиск со множествами сна перебирает в данном
+  состоянии.
+\<close>
 lemma wake_seed_list_set:
   "set (wake_seed_list P s Sleep) = {p. enabled P p s \<and> p \<notin> Sleep}"
 proof (rule set_eqI)
@@ -145,6 +232,12 @@ proof (rule set_eqI)
   qed
 qed
 
+text \<open>
+  Если исходное дерево открыто, то каждый разрешённый процесс вне сна
+  становится корнем подготовленного дерева \<open>wake_ready\<close>. Это условие
+  полноты корней, без которого поиск по дереву мог бы пропустить
+  процесс, который берёт поиск со множествами сна.
+\<close>
 lemma wake_ready_open_root:
   assumes openW: "wt_open W"
     and en: "enabled P p s"
@@ -164,6 +257,11 @@ proof -
   then show ?thesis using ready by simp
 qed
 
+text \<open>
+  Если исходное дерево открыто, то у подготовленного дерева
+  \<open>wake_ready\<close> ребёнок любого процесса открыт. Поэтому рекурсивный
+  вызов поиска снова начинается с открытого дерева.
+\<close>
 lemma wake_ready_child_open:
   assumes openW: "wt_open W"
   shows "wt_open (wt_child (wake_ready P s Sleep W) p)"
@@ -185,6 +283,17 @@ proof -
   then show ?thesis using ready by simp
 qed
 
+section \<open>Поиск по дереву пробуждения\<close>
+
+text \<open>
+  Поиск по дереву пробуждения с топливом. Функция \<open>wake_explore\<close>
+  в терминальном состоянии возвращает пустую трассу, иначе готовит
+  дерево через \<open>wake_ready\<close> и перебирает процессы в порядке
+  \<open>proc_order\<close> функцией \<open>wake_from\<close>. Процесс берётся, только если он
+  разрешён, не спит и является корнем дерева. После исследования
+  процесс добавляется в множество сна родителя, как в поиске со
+  множествами сна. Результат — множество найденных трасс.
+\<close>
 fun wake_explore ::
   "nat \<Rightarrow> program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> wtree \<Rightarrow> pid list set"
 and wake_from ::
@@ -205,11 +314,20 @@ where
         \<union> wake_from fuel P s (insert p Sleep) W ps
       else wake_from fuel P s Sleep W ps)"
 
+text \<open>
+  В терминальном состоянии поиск возвращает множество из одной пустой
+  трассы при любом топливе. Это согласует базу рекурсии с определением
+  максимального прогона.
+\<close>
 lemma wake_explore_terminal:
   assumes "terminal P s"
   shows "wake_explore fuel P s Sleep W = {[]}"
   by (cases fuel) (simp_all add: assms)
 
+text \<open>
+  Если процесс нельзя взять — он выключен, спит или не является корнем, —
+  обход \<open>wake_from\<close> пропускает его и продолжает со следующего.
+\<close>
 lemma wake_from_skip:
   assumes neg: "\<not> (enabled P p s \<and> p \<notin> Sleep \<and> p \<in> wt_roots W)"
   shows "wake_from fuel P s Sleep W (p # ps) =
@@ -227,6 +345,12 @@ proof -
   then show ?thesis using neg by (simp add: if_not_P)
 qed
 
+text \<open>
+  Если процесс разрешён, не спит и является корнем, обход исследует его
+  рекурсивно в дочернем дереве с обновлённым множеством сна, а затем
+  переходит к братьям, добавив этот процесс в сон. Так поиск не
+  повторяет эквивалентные перестановки уже исследованной ветви.
+\<close>
 lemma wake_from_take:
   assumes en: "enabled P p s"
     and awake: "p \<notin> Sleep"
@@ -252,6 +376,12 @@ proof -
   then show ?thesis using guard by simp
 qed
 
+text \<open>
+  Если каждый разрешённый процесс вне сна является корнем, то после
+  добавления ещё одного процесса в сон это свойство сохраняется для
+  оставшихся бодрствующих процессов. Лемма нужна при переходе к
+  следующему брату в обходе.
+\<close>
 lemma wake_roots_mono_sleep:
   assumes roots: "\<forall>p. enabled P p s \<and> p \<notin> Sleep \<longrightarrow> p \<in> wt_roots W"
     and awake: "p \<notin> insert q Sleep"
@@ -262,6 +392,12 @@ proof
   then show "p \<in> wt_roots W" using roots en by simp
 qed
 
+text \<open>
+  Если все разрешённые процессы вне сна являются корнями, а все дети
+  открыты, то обход \<open>wake_from\<close> по списку процессов совпадает с
+  \<open>sleep_from\<close>. Индукция по списку использует совпадение рекурсивных
+  вызовов на открытых детях. Это ключевой шаг равенства двух поисков.
+\<close>
 lemma wake_from_eq_sleep_from:
   assumes ih: "\<And>s Sleep W. wt_open W \<Longrightarrow>
       wake_explore fuel P s Sleep W = sleep_explore fuel P s Sleep"
@@ -334,6 +470,12 @@ next
   qed
 qed
 
+text \<open>
+  Поиск из открытого дерева совпадает с поиском со множествами сна
+  \<open>sleep_explore\<close>. Подготовка \<open>wake_ready\<close> даёт полные корни и открытых
+  детей, после чего применяется равенство обходов. Отсюда покрытие
+  классов Мазуркевича переносится на поиск по дереву.
+\<close>
 lemma wake_explore_open_eq_sleep:
   assumes openW: "wt_open W"
   shows "wake_explore fuel P s Sleep W = sleep_explore fuel P s Sleep"
@@ -374,6 +516,11 @@ next
   qed
 qed
 
+text \<open>
+  Каждая трасса, найденная поиском из открытого дерева, является
+  максимальным прогоном. Это следует из совпадения с поиском со
+  множествами сна, который возвращает только максимальные прогоны.
+\<close>
 lemma wake_explore_open_maximal:
   assumes openW: "wt_open W"
     and mem: "w \<in> wake_explore fuel P s Sleep W"
@@ -384,6 +531,12 @@ proof -
   then show ?thesis by (rule sleep_explore_maximal_run)
 qed
 
+text \<open>
+  Поиск из открытого дерева с пустым множеством сна покрывает каждый
+  класс Мазуркевича, чей максимальный прогон укладывается в топливо:
+  для любого такого прогона найдётся эквивалентная трасса среди
+  найденных. Покрытие берётся из покрытия поиска со множествами сна.
+\<close>
 theorem wake_explore_covers:
   assumes openW: "wt_open W"
     and sleep0: "Sleep = {}"
@@ -398,12 +551,27 @@ proof -
   then show ?thesis using eq by simp
 qed
 
+text \<open>
+  Если последовательность обращения гонки начинается с процесса \<open>p\<close>,
+  а дерево является узлом, то после вставки этого обращения процесс
+  \<open>p\<close> становится корнем. Лемма связывает вставку обращения с появлением
+  нового стартового процесса в дереве пробуждения.
+\<close>
 lemma wake_insert_reversal_root:
   assumes seq: "reversal_seq es i q = p # rest"
     and node: "W = WNode ch"
   shows "p \<in> wt_roots (wakeup_insert_reversal W es i q)"
   by (rule wakeup_reversal_root[OF seq node])
 
+section \<open>Пример конфликтующих записей\<close>
+
+text \<open>
+  Программа из двух процессов: процесс 0 пишет в переменную 0 значение 1,
+  процесс 1 пишет в ту же переменную значение 2. Записи конфликтуют,
+  поэтому порядок процессов меняет итоговое состояние. Пример нужен,
+  чтобы показать: после сна одного процесса оставшийся бодрствующий
+  процесс может не образовывать исходное множество.
+\<close>
 definition prog_conflict_writes :: program where
   "prog_conflict_writes =
      \<lparr> n_procs = 2,
@@ -414,40 +582,69 @@ definition prog_conflict_writes :: program where
                    else if p = 1 then [WriteConst 0 2]
                    else []) \<rparr>"
 
+text \<open>
+  Технические леммы о программе \<open>prog_conflict_writes\<close>: разрешённость
+  процессов, существование обоих порядков прогона, зависимость записей
+  и итоговые значения памяти. Они подготавливают контрпример к тому,
+  что множество \<open>{1}\<close> является исходным.
+\<close>
+
+text \<open>Процесс 0 разрешён в начальном состоянии.\<close>
 lemma conflict_writes_enabled0:
   "enabled prog_conflict_writes 0 initial_state"
   by (simp add: prog_conflict_writes_def initial_state_def enabled_def
       next_op_def op_wf_def)
 
+text \<open>Процесс 1 разрешён в начальном состоянии.\<close>
 lemma conflict_writes_enabled1:
   "enabled prog_conflict_writes 1 initial_state"
   by (simp add: prog_conflict_writes_def initial_state_def enabled_def
       next_op_def op_wf_def)
 
+text \<open>Последовательность \<open>[0, 1]\<close> является прогоном из начального состояния.\<close>
 lemma conflict_writes_run01:
   "run prog_conflict_writes initial_state [0, 1] \<noteq> None"
   by (simp add: prog_conflict_writes_def initial_state_def step_def
       enabled_def next_op_def op_wf_def)
 
+text \<open>Последовательность \<open>[1, 0]\<close> является прогоном из начального состояния.\<close>
 lemma conflict_writes_run10:
   "run prog_conflict_writes initial_state [1, 0] \<noteq> None"
   by (simp add: prog_conflict_writes_def initial_state_def step_def
       enabled_def next_op_def op_wf_def)
 
+text \<open>
+  Две записи в одну переменную зависимы: операции \<open>WriteConst 0 1\<close> и
+  \<open>WriteConst 0 2\<close> не являются независимыми.
+\<close>
 lemma conflict_writes_not_independent:
   "\<not> independent_ops (WriteConst 0 1) (WriteConst 0 2)"
   by (simp add: independent_ops_def conflict_def)
 
+text \<open>
+  После прогона \<open>[0, 1]\<close> в переменной 0 лежит значение 2: последней
+  выполнилась запись процесса 1.
+\<close>
 lemma conflict_writes_mem01:
   "mem_of (the (run prog_conflict_writes initial_state [0, 1])) 0 = 2"
   by (simp add: prog_conflict_writes_def initial_state_def step_def
       next_op_def enabled_def op_wf_def)
 
+text \<open>
+  После прогона \<open>[1, 0]\<close> в переменной 0 лежит значение 1: последней
+  выполнилась запись процесса 0.
+\<close>
 lemma conflict_writes_mem10:
   "mem_of (the (run prog_conflict_writes initial_state [1, 0])) 0 = 1"
   by (simp add: prog_conflict_writes_def initial_state_def step_def
       next_op_def enabled_def op_wf_def)
 
+text \<open>
+  Единственный прогон длины 2, начинающийся с процесса 1, — это
+  \<open>[1, 0]\<close>: после шага процесса 1 процесс 1 уже завершён, и остаётся
+  только процесс 0. Лемма нужна, чтобы показать, что класс прогона
+  \<open>[0, 1]\<close> нельзя начать процессом 1.
+\<close>
 lemma conflict_writes_run1_only0:
   assumes runw: "run prog_conflict_writes initial_state w = Some sf"
     and len: "length w = 2"
@@ -493,6 +690,15 @@ next
   then show ?thesis using Cons p1 ps by simp
 qed
 
+text \<open>
+  Множество \<open>{1}\<close> не является исходным множеством в начальном состоянии
+  программы \<open>prog_conflict_writes\<close>. Прогон \<open>[0, 1]\<close> нельзя заменить
+  эквивалентной трассой, начинающейся с процесса 1: единственный такой
+  прогон \<open>[1, 0]\<close> даёт другое значение памяти. После того как процесс 0
+  ушёл в сон, оставшийся процесс 1 не покрывает класс, который уже
+  исследовал процесс 0. Это мотивирует условие оставшегося исходного
+  множества в следующей теории.
+\<close>
 theorem conflict_writes_awake_not_source:
   "\<not> source_set prog_conflict_writes initial_state {1}"
 proof

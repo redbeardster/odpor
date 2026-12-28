@@ -9,20 +9,59 @@ text \<open>
   sleep set.
 \<close>
 
+text \<open>
+  Файл соединяет исходные множества и sleep-множества для акторов TSO.
+  Актор продолжается только если он принадлежит исходному множеству и
+  бодрствует. Сначала вводится предикат бодрствующего исходного
+  множества и взаимный поиск. Затем описывается накопление
+  sleep-множества вдоль порядка акторов и доказывается, что найденная
+  в ребёнке трасса поднимается к родителю. Главная теорема утверждает
+  покрытие, когда бодрствующая часть исходного множества остаётся
+  исходной при любом состоянии и любом sleep-множестве. В конце
+  определяются корни дерева пробуждения, которые понадобятся
+  следующему файлу.
+\<close>
+
+section \<open>Бодрствующее исходное множество\<close>
+
+text \<open>
+  Множество \<open>S\<close> является бодрствующим исходным, если исходным
+  является его пересечение с дополнением sleep-множества. Поиск
+  следует только бодрствующим акторам, поэтому покрытие требует
+  исходности именно этой части.
+\<close>
+
 definition tso_awake_source ::
   "program \<Rightarrow> tso_state \<Rightarrow> tactor set \<Rightarrow> tactor set \<Rightarrow> bool"
 where
   "tso_awake_source P s Sleep S \<longleftrightarrow>
      tso_source_set P s {actor \<in> S. actor \<notin> Sleep}"
 
+text \<open>
+  Если \<open>S\<close> исходное, то при пустом sleep-множестве оно является
+  бодрствующим исходным. Это начальное условие поиска.
+\<close>
+
 lemma tso_awake_source_empty_sleep:
   assumes "tso_source_set P s S"
   shows "tso_awake_source P s {} S"
   using assms by (simp add: tso_awake_source_def)
 
+text \<open>
+  Множество всех разрешённых акторов при пустом sleep-множестве
+  является бодрствующим исходным. Утверждение следует из того, что
+  разрешённые акторы образуют исходное множество.
+\<close>
+
 lemma tso_enabled_awake_source:
   "tso_awake_source P s {} {actor. tso_enabled P actor s}"
   by (simp add: tso_awake_source_def tso_enabled_source_set)
+
+text \<open>
+  Бодрствующее исходное множество монотонно: расширение \<open>S\<close>
+  сохраняет свойство. Доказательство сводится к монотонности
+  обычного исходного множества.
+\<close>
 
 lemma tso_awake_source_mono:
   assumes src: "tso_awake_source P s Sleep S" and sub: "S \<subseteq> T"
@@ -36,6 +75,17 @@ proof -
     by (rule tso_source_set_mono[OF _ sub'])
   then show ?thesis by (simp add: tso_awake_source_def)
 qed
+
+section \<open>Поиск по исходному и sleep-множеству\<close>
+
+text \<open>
+  Взаимный поиск. \<open>tso_source_sleep_explore\<close> в терминальном
+  состоянии возвращает пустую трассу, иначе обходит порядок акторов.
+  \<open>tso_source_sleep_from\<close> следует актору только если он разрешён, не
+  спит и принадлежит \<open>Src s\<close>; ребёнок получает обновлённое
+  sleep-множество, а родитель продолжает обход, добавив актора в
+  sleep-множество.
+\<close>
 
 fun tso_source_sleep_explore ::
   "nat \<Rightarrow> program \<Rightarrow> tso_state \<Rightarrow> tactor set \<Rightarrow> (tso_state \<Rightarrow> tactor set) \<Rightarrow>
@@ -57,10 +107,20 @@ where
         \<union> tso_source_sleep_from fuel P s (insert actor Sleep) Src actors
       else tso_source_sleep_from fuel P s Sleep Src actors)"
 
+text \<open>
+  В терминальном состоянии поиск возвращает множество из одной
+  пустой трассы. Это базовый случай обхода.
+\<close>
+
 lemma tso_source_sleep_explore_terminal:
   assumes "tso_terminal P s"
   shows "tso_source_sleep_explore fuel P s Sleep Src = {[]}"
   by (cases fuel) (simp_all add: assms)
+
+text \<open>
+  Если актор запрещён, спит или не входит в исходное множество,
+  обход списка пропускает его. Лемма раскрывает отрицательную ветвь.
+\<close>
 
 lemma tso_source_sleep_from_skip:
   assumes neg: "\<not> (tso_enabled P actor s \<and> actor \<notin> Sleep \<and> actor \<in> Src s)"
@@ -77,6 +137,12 @@ proof -
   show ?thesis using unfold neg by (simp only: if_False)
 qed
 
+text \<open>
+  Если актор разрешён, бодрствует и входит в исходное множество,
+  обход объединяет продолжения через него с обходом остальных
+  акторов. Лемма раскрывает положительную ветвь.
+\<close>
+
 lemma tso_source_sleep_from_take:
   assumes en: "tso_enabled P actor s"
     and awake: "actor \<notin> Sleep"
@@ -90,6 +156,12 @@ proof -
     using en awake src by simp
   then show ?thesis by simp
 qed
+
+text \<open>
+  Если рекурсивный поиск возвращает только исполнимые трассы, то же
+  верно для обхода списка. Лемма служит шагом индукции
+  исполнимости.
+\<close>
 
 lemma tso_source_sleep_from_run:
   assumes ih: "\<And>P s Sleep Src w.
@@ -143,6 +215,11 @@ next
   qed
 qed
 
+text \<open>
+  Каждая найденная последовательность исполнима из исходного
+  состояния.
+\<close>
+
 lemma tso_source_sleep_explore_run:
   "w \<in> tso_source_sleep_explore fuel P s Sleep Src \<Longrightarrow> tso_run P s w \<noteq> None"
 proof (induct fuel arbitrary: P s Sleep Src w)
@@ -165,6 +242,12 @@ next
     show ?thesis by (rule tso_source_sleep_from_run[OF ih mem])
   qed
 qed
+
+text \<open>
+  Если рекурсивный поиск возвращает только прогоны до терминального
+  состояния, то же верно для обхода списка. Лемма служит шагом
+  индукции максимальности.
+\<close>
 
 lemma tso_source_sleep_from_maximal:
   assumes ih: "\<And>P s Sleep Src w.
@@ -221,6 +304,11 @@ next
   qed
 qed
 
+text \<open>
+  Каждая найденная последовательность является максимальным
+  прогоном.
+\<close>
+
 lemma tso_source_sleep_explore_maximal:
   assumes "w \<in> tso_source_sleep_explore fuel P s Sleep Src"
   shows "tso_maximal_run P s w"
@@ -252,6 +340,15 @@ proof -
   then show ?thesis using assms by (auto simp: tso_maximal_run_def)
 qed
 
+section \<open>Накопление sleep-множества вдоль порядка\<close>
+
+text \<open>
+  Sleep-множество перед выбором актора: исходное \<open>Sleep\<close> вместе со
+  всеми разрешёнными бодрствующими акторами из исходного множества,
+  чей ранг меньше ранга данного актора. Именно это множество поиск
+  накопит к моменту выбора актора.
+\<close>
+
 definition tso_source_sleep_before ::
   "program \<Rightarrow> tso_state \<Rightarrow> tactor set \<Rightarrow> (tso_state \<Rightarrow> tactor set) \<Rightarrow> tactor \<Rightarrow>
     tactor set"
@@ -260,10 +357,24 @@ where
      Sleep \<union> {other. tso_actor_rank P other < tso_actor_rank P actor \<and>
                     tso_enabled P other s \<and> other \<notin> Sleep \<and> other \<in> Src s}"
 
+text \<open>
+  Если актор не спит в исходном множестве, он не спит и в
+  \<open>tso_source_sleep_before\<close>: в добавку входят только акторы меньшего
+  ранга.
+\<close>
+
 lemma tso_source_sleep_before_awake:
   assumes "actor \<notin> Sleep"
   shows "actor \<notin> tso_source_sleep_before P s Sleep Src actor"
   using assms by (auto simp: tso_source_sleep_before_def)
+
+text \<open>
+  Промежуточное sleep-множество при обходе с позиции ранга \<open>k\<close> до
+  данного актора: исходное \<open>Sleep\<close> вместе с разрешёнными
+  бодрствующими исходными акторами, чей ранг лежит в полуинтервале
+  от \<open>k\<close> до ранга актора. Определение нужно для индукции по позиции
+  в списке.
+\<close>
 
 definition tso_source_sleep_reach ::
   "program \<Rightarrow> tso_state \<Rightarrow> tactor set \<Rightarrow> (tso_state \<Rightarrow> tactor set) \<Rightarrow> nat \<Rightarrow>
@@ -274,14 +385,32 @@ where
                     tso_actor_rank P other < tso_actor_rank P actor \<and>
                     tso_enabled P other s \<and> other \<notin> Sleep \<and> other \<in> Src s}"
 
+text \<open>
+  Когда позиция обхода достигает ранга актора, промежуточное
+  множество совпадает с исходным \<open>Sleep\<close>: полуинтервал пуст.
+\<close>
+
 lemma tso_source_sleep_reach_self:
   "tso_source_sleep_reach P s Sleep Src (tso_actor_rank P actor) actor = Sleep"
   by (auto simp: tso_source_sleep_reach_def)
+
+text \<open>
+  При нулевой позиции промежуточное множество совпадает с
+  \<open>tso_source_sleep_before\<close>. Лемма связывает начало полного обхода с
+  множеством перед выбором актора.
+\<close>
 
 lemma tso_source_sleep_reach_zero:
   "tso_source_sleep_reach P s Sleep Src 0 actor =
      tso_source_sleep_before P s Sleep Src actor"
   by (auto simp: tso_source_sleep_reach_def tso_source_sleep_before_def)
+
+text \<open>
+  Шаг обхода с позиции \<open>k\<close> к \<open>Suc k\<close> обновляет sleep-множество так
+  же, как \<open>tso_source_sleep_from\<close>: если актор ранга \<open>k\<close> разрешён,
+  бодрствует и исходный, он добавляется в \<open>Sleep\<close>. Равенство нужно,
+  чтобы индукция по списку совпадала с накоплением множества.
+\<close>
 
 lemma tso_source_sleep_reach_step:
   assumes kq: "k < tso_actor_rank P actor"
@@ -423,6 +552,14 @@ proof (rule set_eqI)
   qed
 qed
 
+text \<open>
+  Если хвост найден из состояния после шага актора со
+  sleep-множеством, обновлённым от промежуточного множества позиции
+  \<open>k\<close>, и ранг актора не меньше \<open>k\<close>, то полная последовательность
+  принадлежит обходу хвоста порядка с позиции \<open>k\<close>. Лемма поднимает
+  найденную трассу вдоль оставшегося списка акторов.
+\<close>
+
 lemma tso_source_sleep_from_ge:
   assumes kq: "k \<le> tso_actor_rank P actor"
     and qn: "tso_actor_rank P actor < tso_n_actors P"
@@ -562,6 +699,14 @@ proof -
   show ?thesis using gen kq awake child by blast
 qed
 
+text \<open>
+  Если состояние нетерминально, актор разрешён, бодрствует и
+  исходный, а хвост найден после шага со sleep-множеством,
+  обновлённым от \<open>tso_source_sleep_before\<close>, то полная
+  последовательность принадлежит поиску родителя. Это правило
+  сборки найденной трассы.
+\<close>
+
 lemma tso_source_sleep_explore_mem:
   assumes nt: "\<not> tso_terminal P s"
     and en: "tso_enabled P actor s"
@@ -585,6 +730,18 @@ proof -
     by (rule tso_source_sleep_from_ge[OF _ bound en awake src child']) simp
   then show ?thesis using nt by (simp add: tso_actors_from_zero)
 qed
+
+section \<open>Покрытие поиска\<close>
+
+text \<open>
+  Если бодрствующая часть \<open>Src\<close> исходна при любом состоянии и любом
+  sleep-множестве, sleep-множество пусто и длина максимального
+  прогона не превосходит топлива, то поиск находит эквивалентную
+  трассу. Доказательство выбирает бодрствующее исходное начало,
+  применяет индукцию к хвосту и собирает трассу через
+  \<open>tso_source_sleep_explore_mem\<close>. Индукционное утверждение сильнее
+  цели и не требует пустого sleep-множества внутри рекурсии.
+\<close>
 
 lemma tso_source_sleep_covers:
   assumes src: "\<forall>s' Sleep'. tso_awake_source P s' Sleep' (Src s')"
@@ -698,6 +855,12 @@ proof -
   show ?thesis using gen fuel max sleep0 by blast
 qed
 
+text \<open>
+  Для программы без переходов достаточно топлива не меньше меры
+  состояния. Длина прогона ограничена мерой, поэтому покрытие
+  следует из предыдущей леммы.
+\<close>
+
 corollary tso_source_sleep_covers_jump_free:
   assumes jf: "jump_free P"
     and pc: "\<forall>r < n_procs P. tpc_of s r \<le> length (code P r)"
@@ -716,11 +879,30 @@ proof -
   show ?thesis by (rule tso_source_sleep_covers[OF src sleep0 len max])
 qed
 
+section \<open>Корни дерева пробуждения\<close>
+
+text \<open>
+  Корни дерева: у листа это все акторы, у узла — акторы с
+  существующей дочерней ветвью. Поиск по дереву следует только
+  корням, поэтому определение нужно следующему файлу.
+\<close>
+
 definition tso_wt_roots :: "tso_wtree \<Rightarrow> tactor set" where
   "tso_wt_roots t = (case t of TsoWLeaf \<Rightarrow> UNIV | TsoWNode ch \<Rightarrow> {actor. ch actor \<noteq> None})"
 
+text \<open>
+  У листа множество корней универсально: покрытое дерево не
+  ограничивает выбор актора дополнительными ветвями.
+\<close>
+
 lemma tso_wt_roots_leaf: "tso_wt_roots TsoWLeaf = UNIV"
   by (simp add: tso_wt_roots_def)
+
+text \<open>
+  После посева каждый актор списка является корнем. Доказательство
+  использует покрытие одноэлементной последовательности и разбор
+  листа или узла.
+\<close>
 
 lemma tso_wt_seed_root:
   assumes "actor \<in> set actors"

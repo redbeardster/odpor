@@ -13,6 +13,30 @@ text \<open>
   condition.
 \<close>
 
+text \<open>
+  Обзор файла. Сначала доказывается, что если каждое событие
+  happens-before связано со всеми более поздними, то список независимых
+  индексов пуст и обращение гонки имеет длину один. Затем вводятся
+  бодрствующие корни \<open>awake_roots\<close> и покрытие дерева \<open>tree_covers\<close>:
+  оставшееся исходное условие для бодрствующих корней. Программа
+  \<open>prog_conflict_writes\<close> имеет только одиночные обращения, поэтому
+  поиск со вставкой гонок её покрывает. Программа \<open>prog_len2_race\<close>
+  даёт обращение длины два, после которого дочернее дерево становится
+  частичным. В конце показано, что сон исследованного корня сохраняет
+  оставшееся исходное условие остальных корней, а частичный ребёнок
+  всё ещё нуждается в собственном условии покрытия.
+\<close>
+
+
+section \<open>Одиночные обращения и happens-before\<close>
+
+text \<open>
+  Если событие \<open>i\<close> happens-before связано с каждым более поздним
+  событием, то список \<open>notdep_indices es i\<close> пуст. В этот список
+  попадают только более поздние события, которые не связаны с \<open>i\<close>
+  отношением happens-before. Лемма нужна, чтобы получить одиночные
+  обращения в программах, где все события упорядочены.
+\<close>
 lemma notdep_empty_if_all_hb:
   assumes all: "\<forall>k. i < k \<and> k < length es \<longrightarrow> hb es i k"
   shows "notdep_indices es i = []"
@@ -36,11 +60,25 @@ proof -
   show ?thesis using empty by simp
 qed
 
+
+text \<open>
+  Если список независимых индексов пуст, последовательность обращения
+  \<open>reversal_seq es i q\<close> имеет длину один: в ней остаётся только
+  гоняющийся процесс \<open>q\<close>. Это мост от пустого \<open>notdep_indices\<close> к
+  условию \<open>singleton_races\<close>.
+\<close>
 lemma reversal_length_one_if_notdep_nil:
   assumes "notdep_indices es i = []"
   shows "length (reversal_seq es i q) = 1"
   using assms by (simp add: reversal_seq_def)
 
+
+text \<open>
+  Если два события разных процессов конфликтуют и первое стоит раньше
+  второго, то они связаны отношением happens-before. Это прямое
+  применение правила \<open>hb_cf\<close> и нужно для программ, где все операции
+  конфликтуют.
+\<close>
 lemma hb_of_conflict_events:
   assumes ij: "i < j" and j: "j < length es"
     and diff: "ev_pid (es ! i) \<noteq> ev_pid (es ! j)"
@@ -48,6 +86,14 @@ lemma hb_of_conflict_events:
   shows "hb es i j"
   by (rule hb_cf[OF ij j diff cf])
 
+
+text \<open>
+  Если более позднее событие принадлежит тому же процессу или
+  конфликтует с более ранним, то между ними есть happens-before.
+  Один процесс даёт программный порядок, конфликт разных процессов —
+  ребро конфликта. Лемма покрывает оба источника порядка в одном
+  утверждении.
+\<close>
 lemma later_hb_if_same_or_conflict:
   assumes ij: "i < j" and j: "j < length es"
     and same_or_cf:
@@ -69,6 +115,16 @@ next
   qed
 qed
 
+
+section \<open>Оставшееся исходное условие и покрытие дерева\<close>
+
+text \<open>
+  Множество разрешённых процессов вне сна удовлетворяет оставшемуся
+  исходному условию. Если голова прогона спит, прогон отложен сном;
+  иначе голова сама принадлежит этому множеству и начинает тот же
+  класс. Утверждение сильнее, чем \<open>enabled_remaining_source\<close>, потому
+  что из множества сразу исключены спящие процессы.
+\<close>
 lemma awake_enabled_remaining_source:
   "remaining_source P s Sleep {p. enabled P p s \<and> p \<notin> Sleep}"
 proof (unfold remaining_source_def, intro allI impI)
@@ -100,6 +156,15 @@ proof (unfold remaining_source_def, intro allI impI)
   qed
 qed
 
+
+text \<open>
+  Если множество \<open>S\<close> удовлетворяет оставшемуся исходному условию, то
+  после добавления процесса \<open>p\<close> в сон множество \<open>S - {p}\<close> сохраняет
+  это условие уже для нового сна. Прогоны, которые раньше начинались
+  с \<open>p\<close>, теперь отложены сном, а остальные по-прежнему начинаются
+  другим процессом из \<open>S\<close>. Лемма нужна, когда поиск кладёт
+  исследованный корень в сон и продолжает с братьями.
+\<close>
 lemma remaining_after_explore:
   assumes rem: "remaining_source P s Sleep S"
   shows "remaining_source P s (insert p Sleep) (S - {p})"
@@ -162,14 +227,32 @@ proof (unfold remaining_source_def, intro allI impI)
   qed
 qed
 
+
+text \<open>
+  Бодрствующие корни дерева: процессы, которые одновременно являются
+  корнями \<open>W\<close>, разрешены в состоянии \<open>s\<close> и не входят в множество сна.
+  Именно эти процессы поиск может взять в текущем узле.
+\<close>
 definition awake_roots :: "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> wtree \<Rightarrow> pid set" where
   "awake_roots P s Sleep W =
      {p. p \<in> wt_roots W \<and> enabled P p s \<and> p \<notin> Sleep}"
 
+
+text \<open>
+  Дерево покрывает состояние, если его бодрствующие корни удовлетворяют
+  оставшемуся исходному условию. Тогда каждый неотложенный прогон можно
+  начать бодрствующим корнем дерева, с точностью до эквивалентности
+  Мазуркевича.
+\<close>
 definition tree_covers :: "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> wtree \<Rightarrow> bool" where
   "tree_covers P s Sleep W \<longleftrightarrow>
      remaining_source P s Sleep (awake_roots P s Sleep W)"
 
+
+text \<open>
+  Если множество корней расширяется, множество бодрствующих корней
+  тоже расширяется. Разрешённость и сон при этом не меняются.
+\<close>
 lemma awake_roots_mono:
   assumes sub: "wt_roots W \<subseteq> wt_roots W'"
   shows "awake_roots P s Sleep W \<subseteq> awake_roots P s Sleep W'"
@@ -184,6 +267,13 @@ proof (rule subsetI)
     using root' en awake by (simp add: awake_roots_def)
 qed
 
+
+text \<open>
+  Покрытие дерева монотонно по корням: если дерево покрывает состояние
+  и у другого дерева не меньше корней, то второе дерево тоже покрывает
+  состояние. Оставшееся исходное условие сохраняется при расширении
+  множества.
+\<close>
 lemma tree_covers_mono:
   assumes cov: "tree_covers P s Sleep W"
     and sub: "wt_roots W \<subseteq> wt_roots W'"
@@ -198,11 +288,22 @@ proof -
   then show ?thesis by (simp add: tree_covers_def)
 qed
 
+
+text \<open>
+  Вставка гонок сохраняет покрытие дерева, потому что она только
+  добавляет корни и не удаляет уже имеющиеся.
+\<close>
 lemma tree_covers_insert_races:
   assumes "tree_covers P s Sleep W"
   shows "tree_covers P s Sleep (insert_races_at d rs W)"
   by (rule tree_covers_mono[OF assms insert_races_at_mono_roots])
 
+
+text \<open>
+  Подготовка открытого дерева через \<open>wake_ready\<close> даёт покрытие:
+  все разрешённые бодрствующие процессы становятся корнями, а они
+  удовлетворяют оставшемуся исходному условию.
+\<close>
 lemma wake_ready_open_tree_covers:
   assumes openW: "wt_open W"
   shows "tree_covers P s Sleep (wake_ready P s Sleep W)"
@@ -227,15 +328,38 @@ proof -
   then show ?thesis by (simp add: tree_covers_def)
 qed
 
+
+section \<open>Покрытие программы конфликтующих записей\<close>
+
+text \<open>
+  Технические леммы о программе \<open>prog_conflict_writes\<close>: отсутствие
+  переходов, границы счётчиков команд, число оставшихся шагов и вид
+  операций. Они нужны, чтобы показать одиночность обращений и выбрать
+  достаточное топливо.
+\<close>
+
+text \<open>Программа \<open>prog_conflict_writes\<close> не содержит переходов \<open>JumpIfZero\<close>.\<close>
 lemma conflict_writes_jump_free:
   "jump_free prog_conflict_writes"
   by (auto simp: jump_free_def prog_conflict_writes_def)
 
+
+text \<open>
+  В начальном состоянии счётчик команд каждого процесса не превосходит
+  длины его кода. Это предусловие оценки длины прогона для программ
+  без переходов.
+\<close>
 lemma conflict_writes_pc_bound:
   "\<forall>q < n_procs prog_conflict_writes.
       pc_of initial_state q \<le> length (code prog_conflict_writes q)"
   by (simp add: prog_conflict_writes_def initial_state_def)
 
+
+text \<open>
+  В начальном состоянии у программы \<open>prog_conflict_writes\<close> остаётся
+  два шага: по одной записи у каждого из двух процессов. Поэтому
+  топливо 2 достаточно для любого максимального прогона.
+\<close>
 lemma conflict_writes_rem_steps:
   "rem_steps prog_conflict_writes initial_state = 2"
 proof -
@@ -268,6 +392,12 @@ proof -
   show ?thesis using unfold sum2 by simp
 qed
 
+
+text \<open>
+  Если у процесса есть следующая операция, то это либо запись
+  процесса 0 значения 1, либо запись процесса 1 значения 2. Других
+  операций в программе нет.
+\<close>
 lemma conflict_writes_next_op:
   assumes np: "next_op prog_conflict_writes p s = Some a"
   shows "(p = 0 \<and> a = WriteConst 0 1) \<or> (p = 1 \<and> a = WriteConst 0 2)"
@@ -308,6 +438,11 @@ proof -
   qed
 qed
 
+
+text \<open>
+  Каждое событие успешного воспроизведения программы
+  \<open>prog_conflict_writes\<close> является одной из двух записей в переменную 0.
+\<close>
 lemma conflict_writes_replay_op:
   assumes r0: "replay0 prog_conflict_writes s w = Some es"
     and i: "i < length es"
@@ -334,6 +469,8 @@ proof -
   qed
 qed
 
+
+text \<open>Любые две записи из этой программы конфликтуют, потому что обе пишут в одну переменную.\<close>
 lemma conflict_writes_write_conflict:
   assumes a: "a = WriteConst 0 1 \<or> a = WriteConst 0 2"
     and b: "b = WriteConst 0 1 \<or> b = WriteConst 0 2"
@@ -360,6 +497,8 @@ next
   qed
 qed
 
+
+text \<open>Любые два события одного воспроизведения программы конфликтуют.\<close>
 lemma conflict_writes_events_conflict:
   assumes r0: "replay0 prog_conflict_writes s w = Some es"
     and i: "i < length es" and j: "j < length es"
@@ -372,6 +511,12 @@ proof -
   show ?thesis by (rule conflict_writes_write_conflict[OF opi opj])
 qed
 
+
+text \<open>
+  В воспроизведении \<open>prog_conflict_writes\<close> каждое более раннее событие
+  happens-before связано с каждым более поздним: события либо одного
+  процесса, либо конфликтуют.
+\<close>
 lemma conflict_writes_later_hb:
   assumes r0: "replay0 prog_conflict_writes s w = Some es"
     and ik: "i < k" and k: "k < length es"
@@ -386,6 +531,13 @@ proof -
   show ?thesis by (rule later_hb_if_same_or_conflict[OF ik k same_or])
 qed
 
+
+text \<open>
+  Программа \<open>prog_conflict_writes\<close> удовлетворяет \<open>singleton_races\<close>:
+  каждое обращение гонки имеет длину один. Все более поздние события
+  happens-before связаны с событием гонки, поэтому независимый префикс
+  обращения пуст.
+\<close>
 theorem conflict_writes_singleton_races:
   "singleton_races prog_conflict_writes"
 proof (unfold singleton_races_def, intro allI impI)
@@ -407,6 +559,13 @@ proof (unfold singleton_races_def, intro allI impI)
     by (rule reversal_length_one_if_notdep_nil[OF nd])
 qed
 
+
+text \<open>
+  Поиск \<open>dpor_search\<close> с топливом 2 покрывает каждый класс Мазуркевича
+  максимальных прогонов программы \<open>prog_conflict_writes\<close>. Длина
+  прогона не превосходит двух, а одиночные обращения позволяют
+  применить покрытие \<open>dpor_search_covers_singleton\<close>.
+\<close>
 theorem conflict_writes_dpor_covers:
   assumes max: "maximal_run prog_conflict_writes initial_state w"
   shows "\<exists>w'. w' \<in> dpor_search 2 prog_conflict_writes initial_state \<and>
@@ -421,6 +580,16 @@ proof -
     by (rule dpor_search_covers_singleton[OF conflict_writes_singleton_races len max])
 qed
 
+
+section \<open>Обращение длины два и частичное дерево\<close>
+
+text \<open>
+  Программа из трёх процессов: процесс 0 пишет в переменную 0,
+  процесс 1 пишет в переменную 1, процесс 2 пишет в переменную 0.
+  Записи процессов 0 и 1 независимы, а запись процесса 2 конфликтует
+  с записью процесса 0. На прогоне \<open>[0, 1]\<close> возникает обращение
+  длины два, которого нет у программ с одиночными гонками.
+\<close>
 definition prog_len2_race :: program where
   "prog_len2_race =
      \<lparr> n_procs = 3,
@@ -432,15 +601,28 @@ definition prog_len2_race :: program where
                    else if p = 2 then [WriteConst 0 2]
                    else []) \<rparr>"
 
+
+text \<open>
+  Технические леммы о программе \<open>prog_len2_race\<close>: отсутствие переходов,
+  существование прогона и воспроизведения, вид операций и отсутствие
+  happens-before между независимыми записями. Они подготавливают
+  вычисление обращения длины два.
+\<close>
+
+text \<open>Программа \<open>prog_len2_race\<close> не содержит переходов.\<close>
 lemma prog_len2_jump_free:
   "jump_free prog_len2_race"
   by (auto simp: jump_free_def prog_len2_race_def)
 
+
+text \<open>Последовательность \<open>[0, 1]\<close> является прогоном из начального состояния.\<close>
 lemma prog_len2_run01:
   "run prog_len2_race initial_state [0, 1] \<noteq> None"
   by (simp add: prog_len2_race_def initial_state_def step_def
       enabled_def next_op_def op_wf_def)
 
+
+text \<open>Прогон \<open>[0, 1]\<close> успешно воспроизводится и даёт список событий.\<close>
 lemma prog_len2_replay01:
   "\<exists>es. replay0 prog_len2_race initial_state [0, 1] = Some es"
 proof -
@@ -452,6 +634,13 @@ proof -
   then show ?thesis by (auto simp: replay0_def)
 qed
 
+
+text \<open>
+  Если трасса состоит из двух событий разных процессов с
+  неконфликтующими операциями, то между ними нет happens-before.
+  Нет ни программного порядка, ни конфликта, ни промежуточного
+  события для транзитивности.
+\<close>
 lemma not_hb_two_independent:
   assumes len: "length es = 2"
     and diff: "ev_pid (es ! 0) \<noteq> ev_pid (es ! 1)"
@@ -477,6 +666,11 @@ proof
   qed
 qed
 
+
+text \<open>
+  Воспроизведение \<open>[0, 1]\<close> даёт два события: запись процесса 0 в
+  переменную 0 и запись процесса 1 в переменную 1.
+\<close>
 lemma prog_len2_ops01:
   assumes r0: "replay0 prog_len2_race initial_state [0, 1] = Some es"
   shows "ev_op (es ! 0) = WriteConst 0 1 \<and> ev_op (es ! 1) = WriteConst 1 1 \<and>
@@ -500,6 +694,12 @@ proof -
   show ?thesis using len pid0 pid1 op0 op1 by simp
 qed
 
+
+text \<open>
+  Событие 0 в этом воспроизведении не закрыто более поздним
+  конфликтом: единственное более позднее событие — независимая запись
+  процесса 1.
+\<close>
 lemma prog_len2_not_closed:
   assumes r0: "replay0 prog_len2_race initial_state [0, 1] = Some es"
   shows "\<not> closed_by_later_conflict es 0"
@@ -517,6 +717,12 @@ proof
   then show False by (simp add: conflict_def)
 qed
 
+
+text \<open>
+  После прогона \<open>[0, 1]\<close> запись процесса 2 образует следующую гонку
+  с событием 0: операции конфликтуют, событие не закрыто, и процесс 2
+  ещё не встречался позже.
+\<close>
 lemma prog_len2_next_race:
   assumes r0: "replay0 prog_len2_race initial_state [0, 1] = Some es"
   shows "next_race es 0 2 (WriteConst 0 2)"
@@ -545,6 +751,12 @@ proof -
     using i diff cf noclose nolater by simp
 qed
 
+
+text \<open>
+  Для события 0 список независимых индексов равен \<open>[1]\<close>: событие
+  процесса 1 стоит позже и не связано с событием 0 отношением
+  happens-before.
+\<close>
 lemma prog_len2_notdep:
   assumes r0: "replay0 prog_len2_race initial_state [0, 1] = Some es"
   shows "notdep_indices es 0 = [1]"
@@ -571,6 +783,12 @@ proof -
   then show ?thesis by (simp add: notdep_indices_def)
 qed
 
+
+text \<open>
+  Обращение гонки события 0 с процессом 2 равно \<open>[1, 2]\<close> и имеет
+  длину два. Префикс берёт процесс независимого события 1, затем
+  добавляется гоняющийся процесс 2.
+\<close>
 theorem prog_len2_reversal_length:
   assumes r0: "replay0 prog_len2_race initial_state [0, 1] = Some es"
   shows "reversal_seq es 0 2 = [1, 2] \<and> length (reversal_seq es 0 2) = 2"
@@ -582,6 +800,13 @@ proof -
   show ?thesis using seq by simp
 qed
 
+
+text \<open>
+  Программа \<open>prog_len2_race\<close> не удовлетворяет \<open>singleton_races\<close>:
+  найденное обращение имеет длину два. Поэтому покрытие через
+  совпадение с поиском со множествами сна здесь напрямую не
+  применяется, и нужно учитывать частичные деревья.
+\<close>
 theorem prog_len2_not_singleton:
   "\<not> singleton_races prog_len2_race"
 proof
@@ -610,12 +835,24 @@ proof
   then show False by simp
 qed
 
+
+text \<open>
+  После вставки пары \<open>[p, q]\<close> в узел ребёнок процесса \<open>p\<close> получается
+  вставкой хвоста \<open>[q]\<close> в прежнего ребёнка \<open>p\<close> или в пустое дерево.
+  Так устроена рекурсивная вставка последовательности в дерево
+  пробуждения.
+\<close>
 lemma wt_insert_pair_child:
   assumes node: "W = WNode ch"
   shows "wt_child (wt_insert [p, q] W) p =
      wt_insert [q] (case ch p of None \<Rightarrow> wt_empty | Some t \<Rightarrow> t)"
   using node by simp
 
+
+text \<open>
+  После вставки пары \<open>[p, q]\<close> процесс \<open>q\<close> становится корнем дочернего
+  дерева процесса \<open>p\<close>. Хвост обращения сохраняется в ребёнке.
+\<close>
 lemma wt_insert_pair_adds_tail:
   assumes node: "W = WNode ch"
   shows "q \<in> wt_roots (wt_child (wt_insert [p, q] W) p)"
@@ -641,6 +878,13 @@ proof -
   qed
 qed
 
+
+text \<open>
+  Если у узла ещё не было ребёнка процесса \<open>p\<close>, то после вставки
+  пары \<open>[p, q]\<close> дочернее дерево \<open>p\<close> перестаёт быть открытым: в нём
+  появляется только корень \<open>q\<close>. Такое дерево уже не покрывает все
+  продолжения само по себе.
+\<close>
 lemma wt_insert_pair_child_not_open:
   assumes node: "W = WNode ch"
     and empty_child: "ch p = None"
@@ -658,6 +902,13 @@ proof -
   show ?thesis using child_eq not_open by simp
 qed
 
+
+text \<open>
+  Если обращение равно паре \<open>[p, q]\<close> и ребёнка \<open>p\<close> ещё не было, то
+  после вставки обращения процесс \<open>p\<close> становится корнем, его ребёнок
+  частичен, а \<open>q\<close> является корнем этого ребёнка. Это точная форма
+  частичного дерева, которое оставляет обращение длины два.
+\<close>
 lemma race_insert_pair_partial_child:
   assumes node: "W = WNode ch"
     and empty_child: "ch p = None"
@@ -681,6 +932,15 @@ proof -
   ultimately show ?thesis by simp
 qed
 
+
+section \<open>Сон исследованного корня и покрытие ребёнка\<close>
+
+text \<open>
+  Если дерево открыто, то подготовка ребёнка любого процесса снова
+  даёт покрытие в следующем состоянии. У открытого дерева дети
+  открыты, поэтому применимо покрытие подготовленного открытого
+  дерева.
+\<close>
 lemma ready_open_child_covers:
   assumes openW: "wt_open W"
   shows "tree_covers P s' Sleep' (wake_ready P s' Sleep' (wt_child W p))"
@@ -690,6 +950,13 @@ proof -
   show ?thesis by (rule wake_ready_open_tree_covers[OF open_child])
 qed
 
+
+text \<open>
+  Если дерево покрывает состояние, то после сна процесса \<open>p\<close>
+  бодрствующие корни без \<open>p\<close> сохраняют оставшееся исходное условие.
+  Это перенос \<open>remaining_after_explore\<close> на покрытие дерева: братья
+  исследованного корня по-прежнему покрывают неотложенные прогоны.
+\<close>
 lemma remaining_after_explore_insert:
   assumes cov: "tree_covers P s Sleep W"
   shows "remaining_source P s (insert p Sleep)

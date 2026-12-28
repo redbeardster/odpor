@@ -12,10 +12,36 @@ text \<open>
   Mazurkiewicz classes then transfers to the checker loop.
 \<close>
 
+text \<open>
+  Файл записывает цикл проверщика TSO так же, как \<open>src/main.rs\<close>:
+  восстановление разрешённых бодрствующих акторов, поиск гонок по
+  векторным часам, рекурсивный обход ребёнка и откат шага перед
+  следующим братом. Затем доказывается, что при корректном
+  воспроизведении часов этот цикл возвращает те же трассы, что и
+  \<open>tso_cover_search\<close>. Покрытие классов Мазуркевича поэтому
+  переносится на цикл проверщика, включая совпадение наблюдаемого исхода.
+\<close>
+
+text \<open>
+  Подготовка дерева проверщика совпадает с \<open>tso_cover_ready\<close>: спящие
+  корни удаляются, затем сеются все разрешённые бодрствующие акторы.
+  Определение явно связывает шаг восстановления проверщика с уже
+  доказанной подготовкой покрытия.
+\<close>
+
 definition tso_checker_ready ::
   "program \<Rightarrow> tso_state \<Rightarrow> tactor set \<Rightarrow> tso_wtree \<Rightarrow> tso_wtree"
 where
   "tso_checker_ready = tso_cover_ready"
+
+text \<open>
+  Взаимный обход проверщика. \<open>tso_checker_explore\<close> в терминальном
+  состоянии возвращает пустую трассу, иначе запускает цикл по числу
+  акторов. \<open>tso_checker_loop\<close> выбирает следующего актора через
+  \<open>tso_dpor_next\<close>, считает гонки часами, расширяет событие, сохраняет
+  данные отката, исследует ребёнка, откатывает состояние и передаёт
+  гонки предкам. Так формализуется цикл из \<open>src/main.rs\<close>.
+\<close>
 
 fun tso_checker_explore ::
   "nat \<Rightarrow> program \<Rightarrow> tso_state \<Rightarrow> tactor set \<Rightarrow> tso_wtree \<Rightarrow>
@@ -53,15 +79,35 @@ where
            in ((#) actor ` fst rec \<union> fst rest,
                found @ tso_ancestor_races (length es) (snd rec) @ snd rest)))"
 
+text \<open>
+  Полный поиск проверщика: обход из данного состояния с пустым
+  sleep-множеством, пустым деревом, пустой историей событий и
+  нулевыми часами; возвращается только множество трасс. Это
+  наблюдаемый результат цикла.
+\<close>
+
 definition tso_checker_search ::
   "nat \<Rightarrow> program \<Rightarrow> tso_state \<Rightarrow> tactor list set"
 where
   "tso_checker_search fuel P s =
      fst (tso_checker_explore fuel P s {} tso_wt_empty [] tso_clock0)"
 
+text \<open>
+  Подготовка дерева проверщика равна подготовке покрытия. Равенство
+  нужно, чтобы сравнивать оба обхода с одного и того же дерева.
+\<close>
+
 lemma tso_checker_ready_eq:
   "tso_checker_ready P s Sleep W = tso_cover_ready P s Sleep W"
   by (simp add: tso_checker_ready_def)
+
+text \<open>
+  Если текущее состояние, события и часы получены воспроизведением
+  пути от начальных часов, обход проверщика совпадает с обходом покрытия.
+  Доказательство использует равенство гонок по часам и абстрактным
+  событиям, корректность отката и индукцию по топливу и счётчику
+  цикла.
+\<close>
 
 lemma tso_checker_explore_eq_cover:
   assumes rep: "tso_replay P s0 tso_clock0 0 path = Some (es, s, C)"
@@ -179,6 +225,12 @@ next
   qed
 qed
 
+text \<open>
+  Полный поиск проверщика возвращает то же множество трасс, что и
+  \<open>tso_cover_search\<close>. Начальное воспроизведение пустого пути даёт
+  нужные часы, после чего применяется равенство обходов.
+\<close>
+
 lemma tso_checker_search_eq_cover:
   "tso_checker_search fuel P s = tso_cover_search fuel P s"
 proof -
@@ -190,6 +242,13 @@ proof -
   then show ?thesis by (simp add: tso_checker_search_def tso_cover_search_def)
 qed
 
+text \<open>
+  Поиск проверщика покрывает каждый класс Мазуркевича, чей максимальный
+  представитель укладывается в топливо: находится эквивалентная
+  трасса из результата поиска. Покрытие переносится с
+  \<open>tso_cover_search_covers\<close> через равенство поисков.
+\<close>
+
 theorem tso_checker_search_covers:
   assumes fuel: "length w \<le> fuel"
     and max: "tso_maximal_run P s w"
@@ -199,6 +258,13 @@ proof -
     by (rule tso_checker_search_eq_cover)
   then show ?thesis using tso_cover_search_covers[OF fuel max] by simp
 qed
+
+text \<open>
+  Для максимального прогона, укладывающегося в топливо, поиск проверщика
+  находит трассу с той же памятью и теми же регистрами в конечном
+  состоянии. Эквивалентные трассы TSO имеют одинаковый исход, поэтому
+  покрытие классов достаточно для совпадения наблюдаемого результата.
+\<close>
 
 theorem tso_checker_search_same_outcome:
   assumes fuel: "length w \<le> fuel"

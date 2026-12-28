@@ -8,14 +8,44 @@ text \<open>
   every earlier event of the process happens before the flush.
 \<close>
 
+text \<open>
+  Структура файла. Сначала вводятся последние индексы событий, эпоха чтений
+  ресурса и инварианты часов. Затем доказываются свойства этих индексов и
+  поведение happens-before и наблюдаемости при добавлении события. После
+  этого шаг часов описывается через базовый вектор, и структурный инвариант
+  сохраняется при добавлении события. Далее происхождение компонент часов
+  даёт направление «видит, значит happens-before». Обратное направление
+  и монотонность часов доказываются для программного порядка, сброса и
+  конфликта. В конце инвариант поднимается на всё воспроизведение, и
+  векторные часы характеризуют happens-before.
+\<close>
+
+section \<open>Индексы событий, инварианты и происхождение часов\<close>
+
+text \<open>
+  Ранг события равен рангу его актора. По этому числу индексируются
+  компоненты векторных часов.
+\<close>
+
 definition tso_ev_rank :: "program \<Rightarrow> tso_vc_event \<Rightarrow> nat" where
   "tso_ev_rank P e = tso_actor_rank P (tso_ev_actor e)"
+
+text \<open>
+  Индекс последнего события данного ранга в трассе. Если такого события нет,
+  результат \<open>None\<close>. Часы ранга в инварианте совпадают с часами этого
+  последнего события.
+\<close>
 
 definition tso_last_index :: "program \<Rightarrow> tso_vc_event list \<Rightarrow> nat \<Rightarrow> nat option" where
   "tso_last_index P es k =
      (if \<exists>i < length es. tso_ev_rank P (es ! i) = k
       then Some (Max {i. i < length es \<and> tso_ev_rank P (es ! i) = k})
       else None)"
+
+text \<open>
+  Индекс последней записи ресурса \<open>r\<close>. Если записей не было, результат
+  \<open>None\<close>. Часы записи ресурса в инварианте совпадают с часами этого события.
+\<close>
 
 definition tso_last_write_index :: "tso_vc_event list \<Rightarrow> resource \<Rightarrow> nat option" where
   "tso_last_write_index es r =
@@ -25,6 +55,12 @@ definition tso_last_write_index :: "tso_vc_event list \<Rightarrow> resource \<R
                           tso_ev_write (es ! i)})
       else None)"
 
+text \<open>
+  Событие \<open>i\<close> является чтением текущей эпохи ресурса \<open>r\<close>: оно обращается к
+  \<open>r\<close>, не является записью и произошло после последней записи этого ресурса,
+  если такая запись была. Именно эти чтения хранятся в часах чтения ресурса.
+\<close>
+
 definition tso_epoch_read :: "tso_vc_event list \<Rightarrow> resource \<Rightarrow> nat \<Rightarrow> bool" where
   "tso_epoch_read es r i \<longleftrightarrow>
      i < length es \<and>
@@ -32,11 +68,23 @@ definition tso_epoch_read :: "tso_vc_event list \<Rightarrow> resource \<Rightar
      \<not> tso_ev_write (es ! i) \<and>
      (\<forall>j. tso_last_write_index es r = Some j \<longrightarrow> j < i)"
 
+text \<open>
+  Часы чтений ресурса: покомпонентный максимум часов всех чтений текущей
+  эпохи. Если таких чтений нет, часы нулевые. Это эталон для поля
+  \<open>tcs_read\<close> в инварианте.
+\<close>
+
 definition tso_last_read_clock :: "tso_vc_event list \<Rightarrow> resource \<Rightarrow> vclock" where
   "tso_last_read_clock es r =
      (\<lambda>q. if \<exists>i. tso_epoch_read es r i
            then Max {tso_ev_vc (es ! i) q | i. tso_epoch_read es r i}
            else 0)"
+
+text \<open>
+  Базовый вектор часов актора перед слиянием с ресурсом. Для процесса это
+  его текущие часы. Для сброса часы сброса сливаются с часами процесса,
+  поэтому сброс наследует happens-before от всех предыдущих событий процесса.
+\<close>
 
 definition tso_clock_base ::
   "program \<Rightarrow> tso_clock_state \<Rightarrow> tactor \<Rightarrow> vclock"
@@ -45,6 +93,15 @@ where
      (case actor of
         AProc _ \<Rightarrow> tcs_proc C (tso_actor_rank P actor)
       | AFlush p \<Rightarrow> vc_merge (tcs_proc C (tso_actor_rank P actor)) (tcs_proc C p))"
+
+text \<open>
+  Полный инвариант часов. Часы рангов, записей и чтений совпадают с
+  последними событиями и эпохой чтений. Время события равно его индексу
+  плюс один, собственная компонента равна времени. Наблюдаемость совпадает
+  с happens-before. Часы монотонны вдоль happens-before и ограничены
+  временем события. Акторы допустимы, ресурс никогда не равен \<open>RLocal\<close>,
+  запись имеет ресурс, локальное событие ресурса не имеет.
+\<close>
 
 definition tso_clock_inv ::
   "program \<Rightarrow> tso_vc_event list \<Rightarrow> tso_clock_state \<Rightarrow> bool"
@@ -70,6 +127,12 @@ where
      (\<forall>i < length es. tso_ev_write (es ! i) \<longrightarrow> tso_ev_res (es ! i) \<noteq> None) \<and>
      (\<forall>i < length es. tso_ev_local (es ! i) \<longrightarrow> tso_ev_res (es ! i) = None)"
 
+text \<open>
+  Структурная часть инварианта без совпадения наблюдаемости с
+  happens-before и без монотонности часов. Её удобно сохранять отдельно,
+  а затем доказывать характеризацию и монотонность.
+\<close>
+
 definition tso_clock_struct ::
   "program \<Rightarrow> tso_vc_event list \<Rightarrow> tso_clock_state \<Rightarrow> bool"
 where
@@ -91,6 +154,13 @@ where
      (\<forall>i < length es. tso_ev_write (es ! i) \<longrightarrow> tso_ev_res (es ! i) \<noteq> None) \<and>
      (\<forall>i < length es. tso_ev_local (es ! i) \<longrightarrow> tso_ev_res (es ! i) = None)"
 
+text \<open>
+  Происхождение компонент часов. Если компонента \<open>q\<close> часов события \<open>i\<close>
+  ненулевая, то существует событие \<open>m\<close> не позже \<open>i\<close> того же ранга \<open>q\<close>,
+  чьё время равно этой компоненте, и либо \<open>m = i\<close>, либо \<open>m\<close> happens-before
+  \<open>i\<close>. Это объясняет, откуда в часах появилось ненулевое значение.
+\<close>
+
 definition tso_clock_origin :: "program \<Rightarrow> tso_vc_event list \<Rightarrow> bool" where
   "tso_clock_origin P es \<longleftrightarrow>
      (\<forall>i < length es. \<forall>q.
@@ -100,13 +170,28 @@ definition tso_clock_origin :: "program \<Rightarrow> tso_vc_event list \<Righta
              tso_ev_time (es ! m) = tso_ev_vc (es ! i) q \<and>
              (m = i \<or> tso_hb es m i)))"
 
+text \<open>
+  Полный инвариант влечёт структурный: достаточно отбросить два пункта о
+  наблюдаемости и монотонности.
+\<close>
+
 lemma tso_clock_inv_imp_struct:
   "tso_clock_inv P es C \<Longrightarrow> tso_clock_struct P es C"
   unfolding tso_clock_inv_def tso_clock_struct_def by blast
 
+text \<open>
+  Индексация старого события не меняется после добавления нового в конец
+  списка.
+\<close>
+
 lemma tso_nth_append_old:
   "i < length es \<Longrightarrow> (es @ [e]) ! i = es ! i"
   by (simp add: nth_append)
+
+text \<open>
+  Для допустимых акторов равенство рангов влечёт равенство акторов. Ранг
+  однозначно определяет процесс или сброс.
+\<close>
 
 lemma tso_rank_inj_event:
   assumes "tso_actor_pid (tso_ev_actor e1) < n_procs P"
@@ -117,10 +202,21 @@ lemma tso_rank_inj_event:
   by (cases "tso_ev_actor e1"; cases "tso_ev_actor e2")
     (auto simp: tso_ev_rank_def tso_n_actors_def)
 
+text \<open>
+  Последний индекс ранга отсутствует тогда и только тогда, когда в трассе
+  нет события этого ранга.
+\<close>
+
 lemma tso_last_index_none_iff:
   "tso_last_index P es k = None \<longleftrightarrow>
      \<not> (\<exists>i < length es. tso_ev_rank P (es ! i) = k)"
   by (simp add: tso_last_index_def)
+
+text \<open>
+  Если последний индекс ранга равен \<open>i\<close>, то \<open>i\<close> лежит в трассе, событие
+  имеет этот ранг, и все другие события того же ранга имеют меньший или
+  равный индекс.
+\<close>
 
 lemma tso_last_index_someD:
   assumes "tso_last_index P es k = Some i"
@@ -144,10 +240,21 @@ proof -
   ultimately show ?thesis by auto
 qed
 
+text \<open>
+  Последняя запись ресурса отсутствует тогда и только тогда, когда в трассе
+  нет записи этого ресурса.
+\<close>
+
 lemma tso_last_write_none_iff:
   "tso_last_write_index es r = None \<longleftrightarrow>
      \<not> (\<exists>i < length es. tso_ev_res (es ! i) = Some r \<and> tso_ev_write (es ! i))"
   by (auto simp: tso_last_write_index_def)
+
+text \<open>
+  Если последняя запись ресурса имеет индекс \<open>i\<close>, то это действительно
+  запись данного ресурса, и все другие такие записи имеют меньший или
+  равный индекс.
+\<close>
 
 lemma tso_last_write_someD:
   assumes "tso_last_write_index es r = Some i"
@@ -179,11 +286,24 @@ proof -
   ultimately show ?thesis by auto
 qed
 
+text \<open>
+  В пустой трассе нет чтений эпохи.
+\<close>
+
 lemma tso_epoch_read_empty: "\<not> tso_epoch_read [] r i"
   by (simp add: tso_epoch_read_def)
 
+text \<open>
+  Часы чтений пустой трассы нулевые.
+\<close>
+
 lemma tso_last_read_clock_empty: "tso_last_read_clock [] r = vc_zero"
   by (simp add: tso_last_read_clock_def tso_epoch_read_empty vc_zero_def)
+
+text \<open>
+  Множество индексов чтений эпохи конечно, потому что все они меньше длины
+  трассы. Это нужно, чтобы брать максимум часов.
+\<close>
 
 lemma tso_epoch_reads_finite: "finite {i. tso_epoch_read es r i}"
 proof -
@@ -192,9 +312,18 @@ proof -
   then show ?thesis by (rule finite_subset) simp
 qed
 
+text \<open>
+  Если чтений эпохи нет, каждая компонента часов чтений равна нулю.
+\<close>
+
 lemma tso_last_read_clock_none:
   "\<not> (\<exists>i. tso_epoch_read es r i) \<Longrightarrow> tso_last_read_clock es r q = 0"
   by (simp add: tso_last_read_clock_def)
+
+text \<open>
+  Часы любого чтения эпохи не превосходят часов чтений ресурса по каждой
+  компоненте.
+\<close>
 
 lemma tso_last_read_clock_ge:
   assumes "tso_epoch_read es r i"
@@ -212,6 +341,12 @@ proof -
     unfolding tso_last_read_clock_def using ex by (simp only: if_True)
   then show ?thesis using fin inS by (simp add: Max_ge)
 qed
+
+text \<open>
+  Если компонента часов чтений положительна, существует чтение эпохи, на
+  котором эта компонента достигает максимума. Свидетель нужен, чтобы
+  проследить происхождение значения.
+\<close>
 
 lemma tso_last_read_clock_witness:
   assumes pos: "tso_last_read_clock es r q > 0"
@@ -237,16 +372,36 @@ proof -
   ultimately show ?thesis by auto
 qed
 
+text \<open>
+  Пустая трасса с начальными часами удовлетворяет полному инварианту.
+\<close>
+
 lemma tso_clock_inv_empty: "tso_clock_inv P [] tso_clock0"
   by (auto simp: tso_clock_inv_def tso_clock0_def tso_last_index_def
         tso_last_write_index_def tso_last_read_clock_empty tso_sees_def
         vc_zero_def dest: tso_hb_bounds)
 
+text \<open>
+  Пустая трасса удовлетворяет структурному инварианту.
+\<close>
+
 lemma tso_clock_struct_empty: "tso_clock_struct P [] tso_clock0"
   by (rule tso_clock_inv_imp_struct[OF tso_clock_inv_empty])
 
+text \<open>
+  Пустая трасса удовлетворяет свойству происхождения: событий нет.
+\<close>
+
 lemma tso_clock_origin_empty: "tso_clock_origin P []"
   by (simp add: tso_clock_origin_def)
+
+section \<open>Happens-before и наблюдаемость при добавлении события\<close>
+
+text \<open>
+  Если happens-before доказано на трассе с добавленным событием, но оба
+  индекса лежат в старой части, то то же отношение верно на старой трассе.
+  Доказательство идёт индукцией по правилам \<open>tso_hb\<close>.
+\<close>
 
 lemma tso_hb_snoc_old_gen:
   assumes "tso_hb xs i j" and "xs = es @ [e]"
@@ -274,9 +429,20 @@ next
   ultimately show ?case by (rule tso_hb.tso_hb_tr)
 qed
 
+text \<open>
+  Частный случай предыдущей леммы: happens-before между двумя старыми
+  индексами на расширенной трассе переносится на исходную.
+\<close>
+
 lemma tso_hb_snoc_old:
   "tso_hb (es @ [e]) i j \<Longrightarrow> i < length es \<Longrightarrow> j < length es \<Longrightarrow> tso_hb es i j"
   by (rule tso_hb_snoc_old_gen) simp_all
+
+text \<open>
+  Для двух старых индексов happens-before на расширенной трассе совпадает
+  с happens-before на исходной. Добавление события в конец не меняет
+  отношения между уже существующими событиями.
+\<close>
 
 lemma tso_hb_snoc_same:
   assumes i: "i < length es" and j: "j < length es"
@@ -302,6 +468,11 @@ next
   qed
 qed
 
+text \<open>
+  Happens-before на исходной трассе сохраняется после добавления события
+  в конец.
+\<close>
+
 lemma tso_hb_lift_snoc:
   assumes "tso_hb es i j"
   shows "tso_hb (es @ [e]) i j"
@@ -311,10 +482,20 @@ proof -
   then show ?thesis using assms by (simp add: tso_hb_snoc_same)
 qed
 
+text \<open>
+  Наблюдаемость между двумя старыми событиями не меняется после добавления
+  нового события: часы и времена старых событий те же.
+\<close>
+
 lemma tso_sees_snoc_old:
   assumes i: "i < length es" and j: "j < length es"
   shows "tso_sees P (es @ [e]) j i \<longleftrightarrow> tso_sees P es j i"
   using i j by (simp add: tso_sees_def nth_append tso_ev_rank_def)
+
+text \<open>
+  Если старое событие принадлежит тому же актору, что и новое, то старое
+  happens-before нового по программному порядку.
+\<close>
 
 lemma tso_hb_snoc_po_last:
   assumes "i < length es" and "tso_ev_actor (es ! i) = tso_ev_actor e"
@@ -325,6 +506,11 @@ proof (rule tso_hb.tso_hb_po)
   show "tso_ev_actor ((es @ [e]) ! i) = tso_ev_actor ((es @ [e]) ! length es)"
     using assms by (simp add: nth_append)
 qed
+
+text \<open>
+  Если новое событие — сброс процесса \<open>p\<close>, то каждое более раннее событие
+  этого процесса happens-before сброса.
+\<close>
 
 lemma tso_hb_snoc_fl_last:
   assumes "i < length es"
@@ -338,6 +524,10 @@ proof (rule tso_hb.tso_hb_fl)
   show "tso_ev_actor ((es @ [e]) ! length es) = AFlush p" using assms by simp
 qed
 
+text \<open>
+  Если старое событие конфликтует с новым, то старое happens-before нового.
+\<close>
+
 lemma tso_hb_snoc_cf_last:
   assumes "i < length es" and "tso_ev_conflict (es ! i) e"
   shows "tso_hb (es @ [e]) i (length es)"
@@ -347,6 +537,11 @@ proof (rule tso_hb.tso_hb_cf)
   show "tso_ev_conflict ((es @ [e]) ! i) ((es @ [e]) ! length es)"
     using assms by (simp add: nth_append)
 qed
+
+text \<open>
+  Прямое happens-before к новому событию: достаточно программного порядка,
+  связи процесса со своим сбросом или конфликта.
+\<close>
 
 lemma tso_direct_hb_last:
   assumes i: "i < length es"
@@ -367,6 +562,12 @@ next
   assume "tso_ev_conflict (es ! i) e"
   then show ?thesis by (rule tso_hb_snoc_cf_last[OF i])
 qed
+
+text \<open>
+  Если старое событие happens-before нового, то либо это прямая связь, либо
+  есть промежуточное старое событие, которое happens-before нового напрямую.
+  Лемма раскладывает транзитивное замыкание для шага характеризации.
+\<close>
 
 lemma tso_hb_snoc_into_last:
   assumes hb: "tso_hb (es @ [e]) i (length es)" and i: "i < length es"
@@ -454,6 +655,11 @@ proof -
   show ?thesis by (rule gen[OF hb _ _ i]) simp_all
 qed
 
+text \<open>
+  После добавления события последний индекс его ранга становится индексом
+  нового события. Для других рангов последний индекс не меняется.
+\<close>
+
 lemma tso_last_index_snoc:
   "tso_last_index P (es @ [e]) k =
      (if tso_ev_rank P e = k then Some (length es) else tso_last_index P es k)"
@@ -475,6 +681,11 @@ next
     using False by (auto simp: nth_append less_Suc_eq)
   then show ?thesis using False by (auto simp: tso_last_index_def)
 qed
+
+text \<open>
+  Если новое событие — запись ресурса, оно становится последней записью.
+  Иначе индекс последней записи не меняется.
+\<close>
 
 lemma tso_last_write_snoc:
   "tso_last_write_index (es @ [e]) r =
@@ -508,6 +719,11 @@ next
   then show ?thesis using False by (auto simp: tso_last_write_index_def)
 qed
 
+text \<open>
+  Запись ресурса закрывает эпоху: после неё ни одно событие расширенной
+  трассы не является чтением текущей эпохи этого ресурса.
+\<close>
+
 lemma tso_epoch_read_snoc_write:
   assumes wr: "tso_ev_res e = Some r \<and> tso_ev_write e"
   shows "\<not> tso_epoch_read (es @ [e]) r i"
@@ -520,6 +736,10 @@ proof
   then show False by simp
 qed
 
+text \<open>
+  После записи ресурса часы чтений этого ресурса становятся нулевыми.
+\<close>
+
 lemma tso_last_read_clock_snoc_write:
   assumes wr: "tso_ev_res e = Some r \<and> tso_ev_write e"
   shows "tso_last_read_clock (es @ [e]) r = vc_zero"
@@ -528,6 +748,11 @@ proof -
     using tso_epoch_read_snoc_write[OF wr] by blast
   then show ?thesis by (simp add: tso_last_read_clock_def vc_zero_def)
 qed
+
+text \<open>
+  Если новое событие не обращается к ресурсу \<open>r\<close>, множество чтений эпохи
+  \<open>r\<close> не меняется.
+\<close>
 
 lemma tso_epoch_read_snoc_other:
   assumes nr: "tso_ev_res e \<noteq> Some r"
@@ -555,6 +780,10 @@ proof -
   qed
 qed
 
+text \<open>
+  Событие другого ресурса не меняет часы чтений ресурса \<open>r\<close>.
+\<close>
+
 lemma tso_last_read_clock_snoc_other:
   assumes nr: "tso_ev_res e \<noteq> Some r"
   shows "tso_last_read_clock (es @ [e]) r = tso_last_read_clock es r"
@@ -581,6 +810,11 @@ proof (rule ext)
       unfolding tso_last_read_clock_def using True ex' set_eq by simp
   qed
 qed
+
+text \<open>
+  Чтение ресурса добавляет ровно один новый индекс эпохи: само новое
+  событие. Старые чтения эпохи сохраняются.
+\<close>
 
 lemma tso_epoch_read_snoc_read:
   assumes rd: "tso_ev_res e = Some r \<and> \<not> tso_ev_write e"
@@ -619,6 +853,12 @@ proof -
     qed
   qed
 qed
+
+text \<open>
+  После чтения ресурса часы чтений становятся покомпонентным максимумом
+  прежних часов чтений и часов нового события. Это соответствует слиянию
+  в шаге часов.
+\<close>
 
 lemma tso_last_read_clock_snoc_read:
   assumes rd: "tso_ev_res e = Some r \<and> \<not> tso_ev_write e"
@@ -705,17 +945,38 @@ proof -
   qed
 qed
 
+section \<open>Развёртка шага часов и проекции инварианта\<close>
+
+text \<open>
+  Ресурс шага для часов никогда не равен \<open>RLocal\<close>: локальный ресурс
+  отбрасывается определением \<open>tso_step_resource\<close>.
+\<close>
+
 lemma tso_step_resource_not_rlocal:
   "tso_step_resource P s actor \<noteq> Some RLocal"
   by (auto simp: tso_step_resource_def split: option.splits resource.splits)
+
+text \<open>
+  Локальный шаг не имеет ресурса для часов.
+\<close>
 
 lemma tso_step_local_imp_res_none:
   "tso_step_local P s actor \<Longrightarrow> tso_step_resource P s actor = None"
   by (simp add: tso_step_resource_def)
 
+text \<open>
+  Шаг-запись для часов всегда имеет ресурс.
+\<close>
+
 lemma tso_step_write_imp_res:
   "tso_step_write P s actor \<Longrightarrow> tso_step_resource P s actor \<noteq> None"
   by (simp add: tso_step_write_def)
+
+text \<open>
+  Вектор нового события равен тику базового вектора после слияния с часами
+  записи и, для записи, с часами чтений. Лемма переписывает
+  \<open>tso_clock_step\<close> через \<open>tso_clock_base\<close>.
+\<close>
 
 lemma tso_clock_step_vc:
   assumes "tso_clock_step P s actor t C = (C', vc)"
@@ -728,6 +989,11 @@ lemma tso_clock_step_vc:
                then vc_merge vc1 (tcs_read C (the ropt)) else vc1)"
   using assms by (simp add: tso_clock_step_def tso_clock_base_def Let_def prod.inject)
 
+text \<open>
+  После шага часов обновляется только компонента ранга актора: туда
+  записывается вектор нового события.
+\<close>
+
 lemma tso_clock_step_proc:
   assumes "tso_clock_step P s actor t C = (C', vc)"
   shows "tcs_proc C' = (tcs_proc C)(tso_actor_rank P actor := vc)"
@@ -735,6 +1001,11 @@ proof -
   have "C' = fst (tso_clock_step P s actor t C)" using assms by simp
   then show ?thesis using assms by (simp add: tso_clock_step_def Let_def)
 qed
+
+text \<open>
+  Часы записи ресурса обновляются новым вектором, только если шаг является
+  записью этого ресурса. Иначе таблица записей не меняется.
+\<close>
 
 lemma tso_clock_step_write:
   assumes "tso_clock_step P s actor t C = (C', vc)"
@@ -747,6 +1018,11 @@ proof -
   moreover have "vc = snd (tso_clock_step P s actor t C)" using assms by simp
   ultimately show ?thesis using assms by (simp add: tso_clock_step_def Let_def)
 qed
+
+text \<open>
+  Часы чтений не меняются, если шага нет ресурса. Запись обнуляет часы
+  чтений своего ресурса, чтение сливает их с вектором события.
+\<close>
 
 lemma tso_clock_step_read:
   assumes step: "tso_clock_step P s actor t C = (C', vc)"
@@ -844,6 +1120,11 @@ proof -
   then show ?thesis by (simp only: vc_eq)
 qed
 
+text \<open>
+  Компонента часов нового события для чужого ранга равна той же компоненте
+  вектора до тика: тик меняет только собственный ранг актора.
+\<close>
+
 lemma tso_clock_step_vc_other:
   assumes step: "tso_clock_step P s actor t C = (C', vc)"
     and qr: "q \<noteq> tso_actor_rank P actor"
@@ -874,6 +1155,15 @@ proof -
   show ?thesis using vc_eq qr by (simp add: vc_tick_other)
 qed
 
+text \<open>
+  Проекции полного инварианта. Они нужны, чтобы в доказательствах брать
+  один пункт инварианта без повторного разбора конъюнкции.
+\<close>
+
+text \<open>
+  Часы ранга совпадают с часами последнего события этого ранга либо нулевые.
+\<close>
+
 lemma tso_clock_inv_proc:
   assumes "tso_clock_inv P es C"
   shows "tcs_proc C k =
@@ -890,6 +1180,10 @@ proof -
     using allk by blast
   then show ?thesis by (simp split: option.splits)
 qed
+
+text \<open>
+  Часы записи ресурса совпадают с часами последней записи либо нулевые.
+\<close>
 
 lemma tso_clock_inv_write:
   assumes "tso_clock_inv P es C" and "r \<noteq> RLocal"
@@ -909,6 +1203,10 @@ proof -
   then show ?thesis by (simp split: option.splits)
 qed
 
+text \<open>
+  Часы чтений ресурса совпадают с \<open>tso_last_read_clock\<close>.
+\<close>
+
 lemma tso_clock_inv_read:
   assumes "tso_clock_inv P es C" and "r \<noteq> RLocal"
   shows "tcs_read C r = tso_last_read_clock es r"
@@ -917,6 +1215,10 @@ proof -
     using assms(1) unfolding tso_clock_inv_def by (elim conjE) assumption
   then show ?thesis using assms(2) by blast
 qed
+
+text \<open>
+  Время события равно его индексу плюс один.
+\<close>
 
 lemma tso_clock_inv_time:
   assumes "tso_clock_inv P es C" and "i < length es"
@@ -927,6 +1229,10 @@ proof -
   then show ?thesis using assms(2) by blast
 qed
 
+text \<open>
+  Собственная компонента часов события равна его времени.
+\<close>
+
 lemma tso_clock_inv_rank:
   assumes "tso_clock_inv P es C" and "i < length es"
   shows "tso_ev_vc (es ! i) (tso_ev_rank P (es ! i)) = tso_ev_time (es ! i)"
@@ -935,6 +1241,11 @@ proof -
     using assms(1) unfolding tso_clock_inv_def by (elim conjE) assumption
   then show ?thesis using assms(2) by blast
 qed
+
+text \<open>
+  Для двух событий полного инварианта наблюдаемость совпадает с
+  happens-before. Это и есть характеризация внутри инварианта.
+\<close>
 
 lemma tso_clock_inv_sees:
   assumes "tso_clock_inv P es C" and "i < length es" and "j < length es" and "i < j"
@@ -946,6 +1257,11 @@ proof -
   then show ?thesis using assms(2-4) by blast
 qed
 
+text \<open>
+  Часы монотонны вдоль happens-before: вектор более раннего события
+  покомпонентно не превосходит вектор более позднего.
+\<close>
+
 lemma tso_clock_inv_mono:
   assumes "tso_clock_inv P es C" and "tso_hb es i j"
   shows "vc_le (tso_ev_vc (es ! i)) (tso_ev_vc (es ! j))"
@@ -954,6 +1270,10 @@ proof -
     using assms(1) unfolding tso_clock_inv_def by (elim conjE) assumption
   then show ?thesis using assms(2) by blast
 qed
+
+text \<open>
+  Каждая компонента часов события не превосходит времени этого события.
+\<close>
 
 lemma tso_clock_inv_bound:
   assumes "tso_clock_inv P es C" and "i < length es"
@@ -964,6 +1284,10 @@ proof -
   then show ?thesis using assms(2) by blast
 qed
 
+text \<open>
+  Актор каждого события инварианта принадлежит программе.
+\<close>
+
 lemma tso_clock_inv_pid:
   assumes "tso_clock_inv P es C" and "i < length es"
   shows "tso_actor_pid (tso_ev_actor (es ! i)) < n_procs P"
@@ -972,6 +1296,15 @@ proof -
     using assms(1) unfolding tso_clock_inv_def by (elim conjE) assumption
   then show ?thesis using assms(2) by blast
 qed
+
+text \<open>
+  Проекции структурного инварианта. Они повторяют соответствующие пункты
+  полного инварианта и используются, пока характеризация ещё не доказана.
+\<close>
+
+text \<open>
+  Часы ранга в структурном инварианте совпадают с последним событием ранга.
+\<close>
 
 lemma tso_clock_struct_proc:
   assumes "tso_clock_struct P es C"
@@ -989,6 +1322,10 @@ proof -
     using allk by blast
   then show ?thesis by (simp split: option.splits)
 qed
+
+text \<open>
+  Часы записи ресурса в структурном инварианте совпадают с последней записью.
+\<close>
 
 lemma tso_clock_struct_write:
   assumes "tso_clock_struct P es C" and "r \<noteq> RLocal"
@@ -1008,6 +1345,10 @@ proof -
   then show ?thesis by (simp split: option.splits)
 qed
 
+text \<open>
+  Часы чтений ресурса в структурном инварианте совпадают с часами эпохи.
+\<close>
+
 lemma tso_clock_struct_read:
   assumes "tso_clock_struct P es C" and "r \<noteq> RLocal"
   shows "tcs_read C r = tso_last_read_clock es r"
@@ -1016,6 +1357,10 @@ proof -
     using assms(1) unfolding tso_clock_struct_def by (elim conjE) assumption
   then show ?thesis using assms(2) by blast
 qed
+
+text \<open>
+  Время события в структурном инварианте равно индексу плюс один.
+\<close>
 
 lemma tso_clock_struct_time:
   assumes "tso_clock_struct P es C" and "i < length es"
@@ -1026,6 +1371,10 @@ proof -
   then show ?thesis using assms(2) by blast
 qed
 
+text \<open>
+  Собственная компонента часов события в структурном инварианте равна времени.
+\<close>
+
 lemma tso_clock_struct_rank:
   assumes "tso_clock_struct P es C" and "i < length es"
   shows "tso_ev_vc (es ! i) (tso_ev_rank P (es ! i)) = tso_ev_time (es ! i)"
@@ -1034,6 +1383,10 @@ proof -
     using assms(1) unfolding tso_clock_struct_def by (elim conjE) assumption
   then show ?thesis using assms(2) by blast
 qed
+
+text \<open>
+  Компоненты часов события в структурном инварианте ограничены временем.
+\<close>
 
 lemma tso_clock_struct_bound:
   assumes "tso_clock_struct P es C" and "i < length es"
@@ -1044,6 +1397,10 @@ proof -
   then show ?thesis using assms(2) by blast
 qed
 
+text \<open>
+  Актор события структурного инварианта принадлежит программе.
+\<close>
+
 lemma tso_clock_struct_pid:
   assumes "tso_clock_struct P es C" and "i < length es"
   shows "tso_actor_pid (tso_ev_actor (es ! i)) < n_procs P"
@@ -1052,6 +1409,10 @@ proof -
     using assms(1) unfolding tso_clock_struct_def by (elim conjE) assumption
   then show ?thesis using assms(2) by blast
 qed
+
+text \<open>
+  Ресурс события структурного инварианта не равен \<open>RLocal\<close>.
+\<close>
 
 lemma tso_clock_struct_res:
   assumes "tso_clock_struct P es C" and "i < length es"
@@ -1062,6 +1423,10 @@ proof -
   then show ?thesis using assms(2) by blast
 qed
 
+text \<open>
+  Запись в структурном инварианте имеет ресурс.
+\<close>
+
 lemma tso_clock_struct_write_res:
   assumes "tso_clock_struct P es C" and "i < length es" and "tso_ev_write (es ! i)"
   shows "tso_ev_res (es ! i) \<noteq> None"
@@ -1071,6 +1436,10 @@ proof -
   then show ?thesis using assms(2-3) by blast
 qed
 
+text \<open>
+  Локальное событие структурного инварианта не имеет ресурса.
+\<close>
+
 lemma tso_clock_struct_local_res:
   assumes "tso_clock_struct P es C" and "i < length es" and "tso_ev_local (es ! i)"
   shows "tso_ev_res (es ! i) = None"
@@ -1079,6 +1448,14 @@ proof -
     using assms(1) unfolding tso_clock_struct_def by (elim conjE) assumption
   then show ?thesis using assms(2-3) by blast
 qed
+
+section \<open>Сохранение структурного инварианта\<close>
+
+text \<open>
+  После шага часов часы чтений ресурса совпадают с часами эпохи расширенной
+  трассы. Разбираются три случая: запись ресурса, чтение ресурса и событие
+  другого ресурса.
+\<close>
 
 lemma tso_clock_read_snoc:
   assumes inv: "tso_clock_struct P es C"
@@ -1152,6 +1529,11 @@ proof (rule ext)
   qed
 qed
 
+text \<open>
+  Если у ранга есть последнее событие, компоненты часов этого ранга не
+  превосходят длины трассы.
+\<close>
+
 lemma tso_clock_struct_clock_bound:
   assumes inv: "tso_clock_struct P es C"
     and k: "tso_last_index P es rank = Some i"
@@ -1167,6 +1549,11 @@ proof -
   ultimately show ?thesis using i by simp
 qed
 
+text \<open>
+  Компоненты часов любого ранга в структурном инварианте не превосходят
+  длины трассы.
+\<close>
+
 lemma tso_clock_struct_proc_bound:
   assumes inv: "tso_clock_struct P es C"
   shows "tcs_proc C rank q \<le> length es"
@@ -1178,6 +1565,11 @@ next
   case (Some i)
   then show ?thesis by (rule tso_clock_struct_clock_bound[OF inv])
 qed
+
+text \<open>
+  Компоненты базового вектора допустимого актора не превосходят длины
+  трассы. Для сброса это максимум двух таких оценок.
+\<close>
 
 lemma tso_clock_base_bound:
   assumes inv: "tso_clock_struct P es C"
@@ -1194,6 +1586,13 @@ next
     using inv by (rule tso_clock_struct_proc_bound)
   ultimately show ?thesis using AFlush by (simp add: tso_clock_base_def vc_merge_def)
 qed
+
+text \<open>
+  После успешного шага и соответствующего обновления часов структурные
+  пункты инварианта выполняются на расширенной трассе. Доказательство
+  обновляет последние индексы, времена, границы, допустимость акторов и
+  ограничения на ресурс.
+\<close>
 
 lemma tso_clock_inv_struct_snoc:
   assumes inv: "tso_clock_struct P es C"
@@ -1575,6 +1974,11 @@ proof -
     by simp
 qed
 
+text \<open>
+  Структурный инвариант сохраняется при добавлении события шага. Это
+  упаковка предыдущей леммы в определение \<open>tso_clock_struct\<close>.
+\<close>
+
 lemma tso_clock_struct_snoc:
   assumes inv: "tso_clock_struct P es C"
     and step_ok: "tso_step P actor s = Some s'"
@@ -1586,12 +1990,24 @@ lemma tso_clock_struct_snoc:
   using tso_clock_inv_struct_snoc[OF inv step_ok step e_def]
   unfolding tso_clock_struct_def by blast
 
+section \<open>Происхождение часов и направление «видит, значит happens-before»\<close>
+
+text \<open>
+  Повтор леммы об инъективности ранга: равные ранги допустимых событий
+  дают равных акторов. Удобная форма для последующих доказательств.
+\<close>
+
 lemma tso_rank_eq_actor:
   assumes "tso_actor_pid (tso_ev_actor e1) < n_procs P"
     and "tso_actor_pid (tso_ev_actor e2) < n_procs P"
     and "tso_ev_rank P e1 = tso_ev_rank P e2"
   shows "tso_ev_actor e1 = tso_ev_actor e2"
   by (rule tso_rank_inj_event[OF assms])
+
+text \<open>
+  Два допустимых события одного ранга, расположенные по порядку, связаны
+  программным порядком happens-before.
+\<close>
 
 lemma tso_hb_same_rank:
   assumes i: "i < j" and j: "j < length es"
@@ -1605,6 +2021,11 @@ proof (rule tso_hb.tso_hb_po)
   show "tso_ev_actor (es ! i) = tso_ev_actor (es ! j)"
     by (rule tso_rank_eq_actor[OF ri rj eq])
 qed
+
+text \<open>
+  Чужая компонента часов нового события равна базовой компоненте, либо
+  максимуму с часами записи, либо ещё и с часами чтений, если шаг — запись.
+\<close>
 
 lemma tso_clock_step_vc_other_cases:
   assumes step: "tso_clock_step P s actor t C = (C', vc)"
@@ -1635,6 +2056,11 @@ proof -
   qed
 qed
 
+text \<open>
+  Чужая компонента часов нового события не меньше соответствующей
+  компоненты базового вектора.
+\<close>
+
 lemma tso_clock_step_ge_base:
   assumes step: "tso_clock_step P s actor t C = (C', vc)"
     and qr: "q \<noteq> tso_actor_rank P actor"
@@ -1656,6 +2082,11 @@ proof -
   qed
 qed
 
+text \<open>
+  Если шаг обращается к ресурсу, чужая компонента новых часов не меньше
+  часов записи этого ресурса.
+\<close>
+
 lemma tso_clock_step_ge_write:
   assumes step: "tso_clock_step P s actor t C = (C', vc)"
     and res: "tso_step_resource P s actor = Some r"
@@ -1672,6 +2103,11 @@ proof -
     by (rule tso_clock_step_vc_other_cases[OF step qr])
   show ?thesis using vc_q res by (simp add: max.coboundedI1 max.coboundedI2)
 qed
+
+text \<open>
+  Если шаг является записью ресурса, чужая компонента новых часов не меньше
+  часов чтений этого ресурса.
+\<close>
 
 lemma tso_clock_step_ge_read:
   assumes step: "tso_clock_step P s actor t C = (C', vc)"
@@ -1690,6 +2126,13 @@ proof -
     by (rule tso_clock_step_vc_other_cases[OF step qr])
   show ?thesis using vc_q res wr by (simp add: max.coboundedI2)
 qed
+
+text \<open>
+  Если часы события \<open>j\<close> в компоненте ранга события \<open>i\<close> не меньше времени
+  \<open>i\<close>, то \<open>i\<close> не позже \<open>j\<close>, и при строгом порядке \<open>i\<close> happens-before \<open>j\<close>.
+  Доказательство берёт событие-источник компоненты и связывает его с \<open>i\<close>
+  по равенству рангов.
+\<close>
 
 lemma tso_clock_knows_origin:
   assumes times: "\<forall>i < length es. tso_ev_time (es ! i) = Suc i"
@@ -1756,6 +2199,11 @@ proof -
   qed
 qed
 
+text \<open>
+  При происхождении часов, правильных временах и допустимых акторах
+  наблюдаемость влечёт happens-before.
+\<close>
+
 lemma tso_sees_imp_hb:
   assumes orig: "tso_clock_origin P es"
     and times: "\<forall>i < length es. tso_ev_time (es ! i) = Suc i"
@@ -1772,6 +2220,12 @@ proof -
     by (rule tso_clock_knows_origin[OF times pids orig j i _ ge]) simp
   then show ?thesis using ij by simp
 qed
+
+text \<open>
+  Если старое событие happens-before нового и его компонента положительна,
+  то источник этой компоненты можно перенести на расширенную трассу как
+  источник для нового события.
+\<close>
 
 lemma tso_origin_from_old_event:
   assumes orig: "tso_clock_origin P es"
@@ -1820,6 +2274,11 @@ proof -
   qed
 qed
 
+text \<open>
+  Последнее событие ранга актора happens-before нового события того же
+  актора.
+\<close>
+
 lemma tso_last_rank_hb_snoc:
   assumes li: "tso_last_index P es (tso_actor_rank P actor) = Some k"
     and pidk: "tso_actor_pid (tso_ev_actor (es ! k)) < n_procs P"
@@ -1836,6 +2295,11 @@ proof -
     by (rule tso_rank_eq_actor[OF pidk pide ranks])
   then show ?thesis by (rule tso_hb_snoc_po_last[OF k])
 qed
+
+text \<open>
+  Последнее событие ранга процесса happens-before нового сброса этого
+  процесса. Ранг процесса не может принадлежать чужому сбросу.
+\<close>
 
 lemma tso_last_proc_hb_flush:
   assumes li: "tso_last_index P es p = Some k"
@@ -1860,6 +2324,10 @@ proof -
   show ?thesis by (rule tso_hb_snoc_fl_last[OF k actor_k actor_e])
 qed
 
+text \<open>
+  Событие с ресурсом в структурном инварианте не локально.
+\<close>
+
 lemma tso_res_some_imp_not_local:
   assumes inv: "tso_clock_struct P es C"
     and i: "i < length es"
@@ -1871,6 +2339,11 @@ proof
   then show False using res by simp
 qed
 
+text \<open>
+  Правило введения конфликта событий: разные акторы, оба не локальны, один
+  ресурс и хотя бы одна запись.
+\<close>
+
 lemma tso_ev_conflict_of_res:
   assumes ne: "tso_ev_actor e1 \<noteq> tso_ev_actor e2"
     and l1: "\<not> tso_ev_local e1"
@@ -1880,6 +2353,12 @@ lemma tso_ev_conflict_of_res:
     and wr: "tso_ev_write e1 \<or> tso_ev_write e2"
   shows "tso_ev_conflict e1 e2"
   using ne l1 l2 r1 r2 wr by (simp add: tso_ev_conflict_def)
+
+text \<open>
+  Последняя запись ресурса happens-before нового события того же ресурса:
+  либо это тот же актор, либо возникает конфликт, потому что старое событие
+  уже является записью.
+\<close>
 
 lemma tso_last_write_hb_snoc:
   assumes inv: "tso_clock_struct P es C"
@@ -1914,6 +2393,11 @@ proof -
   qed
 qed
 
+text \<open>
+  Чтение ресурса happens-before новой записи того же ресурса: снова либо
+  программный порядок, либо конфликт чтения и записи.
+\<close>
+
 lemma tso_last_read_hb_snoc:
   assumes inv: "tso_clock_struct P es C"
     and res_i: "tso_ev_res (es ! i) = Some r"
@@ -1946,21 +2430,45 @@ proof -
   qed
 qed
 
+text \<open>
+  Базовый вектор процесса равен его текущим часам.
+\<close>
+
 lemma tso_clock_base_proc:
   "tso_clock_base P C (AProc p) = tcs_proc C p"
   by (simp add: tso_clock_base_def)
+
+text \<open>
+  Базовый вектор сброса равен слиянию часов сброса и часов процесса.
+\<close>
 
 lemma tso_clock_base_flush:
   "tso_clock_base P C (AFlush p) = vc_merge (tcs_proc C (n_procs P + p)) (tcs_proc C p)"
   by (simp add: tso_clock_base_def)
 
+text \<open>
+  Базовый вектор не меньше часов ранга самого актора.
+\<close>
+
 lemma tso_clock_base_ge_rank:
   "tcs_proc C (tso_actor_rank P actor) q \<le> tso_clock_base P C actor q"
   by (cases actor) (simp_all add: tso_clock_base_def vc_merge_def)
 
+text \<open>
+  Базовый вектор сброса не меньше часов процесса-владельца.
+\<close>
+
 lemma tso_clock_base_ge_owner:
   "tcs_proc C p q \<le> tso_clock_base P C (AFlush p) q"
   by (simp add: tso_clock_base_def vc_merge_def)
+
+text \<open>
+  Происхождение часов сохраняется при добавлении события. Для старых
+  событий источник переносится без изменения. Для нового события источник
+  берётся из базового вектора, часов процесса при сбросе, часов последней
+  записи или часов чтений эпохи, в зависимости от того, какая компонента
+  дала максимум.
+\<close>
 
 lemma tso_clock_origin_snoc:
   assumes inv: "tso_clock_struct P es C"
@@ -2353,6 +2861,14 @@ proof (unfold tso_clock_origin_def, intro allI impI)
   qed
 qed
 
+section \<open>Наблюдаемость нового события и монотонность часов\<close>
+
+text \<open>
+  Новое событие видит каждое более раннее событие того же актора: его
+  собственная компонента равна новому времени, которое больше времени
+  старого события.
+\<close>
+
 lemma tso_sees_new_po:
   assumes step: "tso_clock_step P s actor (Suc (length es)) C = (C', vc)"
     and e_def: "e = TsoVcEvent actor loc res wr (Suc (length es)) vc"
@@ -2383,6 +2899,12 @@ proof -
       by (simp add: nth_append)
   qed
 qed
+
+text \<open>
+  Новый сброс видит каждое более раннее событие своего процесса: сброс
+  сливает часы процесса, а последняя компонента процесса уже не меньше
+  времени любого более раннего события процесса.
+\<close>
 
 lemma tso_sees_new_fl:
   assumes inv: "tso_clock_struct P es C"
@@ -2433,6 +2955,11 @@ proof -
   qed
 qed
 
+text \<open>
+  Если новое событие видит старое, то старое happens-before нового. Это
+  применение происхождения часов к расширенной трассе.
+\<close>
+
 lemma tso_sees_snoc_imp_hb:
   assumes times: "\<forall>k < length (es @ [e]). tso_ev_time ((es @ [e]) ! k) = Suc k"
     and pids: "\<forall>k < length (es @ [e]).
@@ -2454,6 +2981,12 @@ proof -
     by (rule tso_clock_knows_origin[OF times pids orig j i_lt rank ge])
   then show ?thesis using i by simp
 qed
+
+text \<open>
+  Если более позднее старое событие является записью того же ресурса, то
+  более раннее событие этого ресурса happens-before него: либо программный
+  порядок, либо конфликт.
+\<close>
 
 lemma tso_old_write_hb:
   assumes inv: "tso_clock_struct P es C"
@@ -2479,6 +3012,15 @@ proof -
     show ?thesis by (rule tso_hb.tso_hb_cf[OF ij j cf])
   qed
 qed
+
+text \<open>
+  Если новое событие конфликтует со старым, то новое видит старое. Если
+  старое событие — запись, его время видно через часы последней записи.
+  Если старое событие — чтение после последней записи, его время видно
+  через часы чтений эпохи. Если между ними была более поздняя запись,
+  используется happens-before к этой записи и уже доказанная
+  характеризация на старой трассе.
+\<close>
 
 lemma tso_sees_new_cf:
   assumes inv: "tso_clock_inv P es C"
@@ -2620,9 +3162,19 @@ proof -
   qed
 qed
 
+text \<open>
+  Покомпонентный порядок векторных часов транзитивен.
+\<close>
+
 lemma tso_vc_le_trans:
   "vc_le u v \<Longrightarrow> vc_le v w \<Longrightarrow> vc_le u w"
   unfolding vc_le_def by (meson order_trans)
+
+text \<open>
+  Часы нового события покомпонентно не меньше часов более раннего события
+  того же актора. Для собственной компоненты это следует из роста времени,
+  для чужих — из наследования часов последнего события актора.
+\<close>
 
 lemma tso_mono_new_po:
   assumes inv: "tso_clock_inv P es C"
@@ -2699,6 +3251,11 @@ proof (unfold vc_le_def, intro allI)
   qed
 qed
 
+text \<open>
+  Часы нового сброса не меньше часов более раннего события процесса.
+  Сброс наследует часы процесса, а они уже монотонны вдоль событий процесса.
+\<close>
+
 lemma tso_mono_new_fl:
   assumes inv: "tso_clock_inv P es C"
     and step: "tso_clock_step P s (AFlush p) (Suc (length es)) C = (C', vc)"
@@ -2760,6 +3317,11 @@ proof (unfold vc_le_def, intro allI)
   qed
 qed
 
+text \<open>
+  Если старое событие напрямую happens-before нового по программному
+  порядку, связи процесса со сбросом или конфликту, то новое видит старое.
+\<close>
+
 lemma tso_hb_new_imp_sees_direct:
   assumes inv: "tso_clock_inv P es C"
     and step_ok: "tso_step P actor s = Some s'"
@@ -2801,6 +3363,12 @@ next
     using cf e_def by (simp add: tso_ev_conflict_def)
   show ?thesis by (rule tso_sees_new_cf[OF inv step_ok step e_def i actor_ne cf])
 qed
+
+text \<open>
+  Если старое событие — запись, конфликтующая с новым, часы нового события
+  не меньше часов старого. Старая запись не позже последней записи ресурса,
+  а новое событие сливает часы этой последней записи.
+\<close>
 
 lemma tso_mono_new_cf_write:
   assumes inv: "tso_clock_inv P es C"
@@ -2887,6 +3455,12 @@ proof (unfold vc_le_def, intro allI)
   qed
 qed
 
+text \<open>
+  Если конфликтующее старое чтение произошло раньше более поздней записи
+  того же ресурса, монотонность к новому событию получается транзитивно:
+  сначала до этой записи, затем от записи к новому событию.
+\<close>
+
 lemma tso_mono_new_cf_read_easy:
   assumes inv: "tso_clock_inv P es C"
     and step_ok: "tso_step P actor s = Some s'"
@@ -2946,6 +3520,12 @@ proof -
   qed
   show ?thesis by (rule tso_vc_le_trans[OF mono_ij mono_j])
 qed
+
+text \<open>
+  Монотонность часов для конфликтующего старого чтения. Если после чтения
+  уже была запись, применяется простой случай. Иначе чтение принадлежит
+  текущей эпохе, и новое событие-запись сливает часы чтений эпохи.
+\<close>
 
 lemma tso_mono_new_cf_read:
   assumes inv: "tso_clock_inv P es C"
@@ -3039,6 +3619,11 @@ proof -
   qed
 qed
 
+text \<open>
+  Монотонность часов для прямой связи старого события с новым: программный
+  порядок, сброс после процесса или конфликт.
+\<close>
+
 lemma tso_mono_new_direct:
   assumes inv: "tso_clock_inv P es C"
     and step_ok: "tso_step P actor s = Some s'"
@@ -3078,6 +3663,13 @@ next
       by (rule tso_mono_new_cf_read[OF inv step_ok step e_def i actor_ne cf rd])
   qed
 qed
+
+text \<open>
+  Если старое событие happens-before нового, то новое видит старое. Прямой
+  случай уже доказан. В транзитивном случае берётся промежуточное событие,
+  которое новое уже видит, и наблюдаемость переносится через монотонность
+  часов.
+\<close>
 
 lemma tso_hb_new_imp_sees:
   assumes inv: "tso_clock_inv P es C"
@@ -3152,6 +3744,13 @@ proof -
   qed
 qed
 
+text \<open>
+  Если происхождение, времена, собственные компоненты и характеризация уже
+  есть, то happens-before влечёт монотонность часов. Ненулевая компонента
+  имеет источник, этот источник happens-before более позднего события, и
+  потому виден в его часах.
+\<close>
+
 lemma tso_mono_from_origin_sees:
   assumes orig: "tso_clock_origin P es"
     and times: "\<forall>k < length es. tso_ev_time (es ! k) = Suc k"
@@ -3198,6 +3797,16 @@ proof (unfold vc_le_def, intro allI)
     then show ?thesis using rankm tm by simp
   qed
 qed
+
+section \<open>Сохранение полного инварианта и характеризация\<close>
+
+text \<open>
+  Полный инвариант сохраняется при добавлении события. Структурная часть и
+  происхождение уже сохранены. Для старых пар характеризация переносится.
+  Для пар со новым событием доказаны оба направления между наблюдаемостью
+  и happens-before. Монотонность затем следует из происхождения и
+  характеризации.
+\<close>
 
 lemma tso_clock_inv_snoc:
   assumes inv: "tso_clock_inv P es C"
@@ -3281,6 +3890,11 @@ proof -
     using st' sees_hb' mono' unfolding tso_clock_struct_def tso_clock_inv_def by blast
 qed
 
+text \<open>
+  Воспроизведение конкатенации: сначала префикс, затем суффикс со смещением
+  времени на длину префикса. Списки событий склеиваются.
+\<close>
+
 lemma tso_replay_append:
   "tso_replay P s C d (u @ v) =
      (case tso_replay P s C d u of
@@ -3290,6 +3904,12 @@ lemma tso_replay_append:
              None \<Rightarrow> None
            | Some (es', s2, C2) \<Rightarrow> Some (es @ es', s2, C2)))"
   by (induct u arbitrary: s C d) (auto split: option.splits prod.splits)
+
+text \<open>
+  Если воспроизведение префикса с одним актором успешно, то успешен префикс,
+  последний шаг определён, часы обновлены, и список событий есть старый
+  список плюс одно новое событие.
+\<close>
 
 lemma tso_replay_append_event:
   assumes rep: "tso_replay P s C d (u @ [actor]) = Some (es, s', C')"
@@ -3367,6 +3987,12 @@ proof -
   qed
 qed
 
+text \<open>
+  Успешное воспроизведение из начальных часов даёт полный инвариант и
+  происхождение. Доказательство индукцией по длине трассы: пустой случай
+  и шаг сохранения инварианта.
+\<close>
+
 lemma tso_replay_clock_inv:
   assumes "tso_replay P s tso_clock0 0 w = Some (es, s', C')"
   shows "tso_clock_inv P es C' \<and> tso_clock_origin P es"
@@ -3409,6 +4035,12 @@ next
   ultimately show ?case by simp
 qed
 
+text \<open>
+  Главная теорема: на событиях успешного воспроизведения наблюдаемость по
+  часам совпадает с happens-before. Это следует из полного инварианта
+  воспроизведения.
+\<close>
+
 theorem tso_clocks_characterize_hb:
   assumes rep: "tso_replay P s tso_clock0 0 w = Some (es, s', C')"
     and i: "i < length es" and j: "j < length es" and ij: "i < j"
@@ -3417,6 +4049,11 @@ proof -
   have inv: "tso_clock_inv P es C'" using tso_replay_clock_inv[OF rep] by simp
   show ?thesis by (rule tso_clock_inv_sees[OF inv i j ij])
 qed
+
+text \<open>
+  Та же характеризация для формы \<open>tso_replay0\<close>, которая возвращает только
+  список событий.
+\<close>
 
 theorem tso_replay0_clocks_characterize_hb:
   assumes r0: "tso_replay0 P s w = Some es"

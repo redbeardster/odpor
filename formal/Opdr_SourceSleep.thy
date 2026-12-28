@@ -12,17 +12,63 @@ text \<open>
   a mutex operation, that process is enabled at the ancestor state.
 \<close>
 
+text \<open>
+  Структура файла. Сначала вводится бодрствующий источник
+  \<open>awake_source\<close>: исходным должно быть множество процессов источника,
+  которые ещё не спят. Затем взаимно рекурсивные функции
+  \<open>source_sleep_explore\<close> и \<open>source_sleep_from\<close> ищут в глубину, следуя
+  только разрешённым, бодрствующим процессам из источника. После
+  вспомогательных множеств сна доказывается покрытие
+  \<open>source_sleep_covers\<close>. Далее корни дерева пробуждения \<open>wt_roots\<close>
+  связываются с бодрствующим источником: посев и вставка разворота
+  сохраняют это свойство. В конце показывается, что голова непустого
+  разворота разрешена в состоянии предка, если разворот содержит
+  независимое событие либо операция гоняющегося процесса не является
+  операцией мьютекса.
+\<close>
+
+
+section \<open>Бодрствующий источник\<close>
+
+text \<open>
+  Предикат \<open>awake_source P s Sleep S\<close> означает, что множество процессов
+  из \<open>S\<close>, которые не входят в \<open>Sleep\<close>, является исходным множеством в
+  состоянии \<open>s\<close>. Определение нужно, потому что совместный поиск следует
+  процессу только если он принадлежит источнику и бодрствует.
+\<close>
+
 definition awake_source :: "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> pid set \<Rightarrow> bool" where
   "awake_source P s Sleep S \<longleftrightarrow> source_set P s {p \<in> S. p \<notin> Sleep}"
+
+
+text \<open>
+  Если \<open>S\<close> — исходное множество и сон пуст, то \<open>S\<close> является
+  бодрствующим источником. Лемма связывает обычный источник с
+  совместным поиском в начале, когда никто ещё не спит.
+\<close>
 
 lemma awake_source_empty_sleep:
   assumes "source_set P s S"
   shows "awake_source P s {} S"
   using assms by (simp add: awake_source_def)
 
+
+text \<open>
+  Множество всех разрешённых процессов при пустом сне является
+  бодрствующим источником. Лемма следует из того, что разрешённые
+  процессы образуют исходное множество.
+\<close>
+
 lemma enabled_awake_source:
   "awake_source P s {} {p. enabled P p s}"
   by (simp add: awake_source_def enabled_source_set)
+
+
+text \<open>
+  Бодрствующий источник монотонен: расширение множества \<open>S\<close> сохраняет
+  свойство. Лемма нужна, чтобы вставка новых корней в дерево пробуждения
+  не разрушала покрытие.
+\<close>
 
 lemma awake_source_mono:
   assumes src: "awake_source P s Sleep S" and sub: "S \<subseteq> T"
@@ -34,6 +80,20 @@ proof -
     by (rule source_set_mono[OF _ sub'])
   then show ?thesis by (simp add: awake_source_def)
 qed
+
+
+section \<open>Поиск по источнику и множествам сна\<close>
+
+text \<open>
+  Функции \<open>source_sleep_explore\<close> и \<open>source_sleep_from\<close> задают поиск в
+  глубину с топливом, источником \<open>Src\<close> и множеством сна. Из
+  терминального состояния возвращается пустой запуск. Иначе процессы
+  перебираются по порядку: шаг делается только если процесс разрешён,
+  бодрствует и принадлежит источнику текущего состояния; после шага сон
+  обновляется, а затем процесс добавляется в сон родителя. Результат —
+  множество найденных последовательностей. Функции нужны как совместный
+  поиск, сочетающий отсечение источником и множествами сна.
+\<close>
 
 fun source_sleep_explore ::
   "nat \<Rightarrow> program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> (state \<Rightarrow> pid set) \<Rightarrow> pid list set"
@@ -55,10 +115,28 @@ where
         \<union> source_sleep_from fuel P s (insert p Sleep) Src ps
       else source_sleep_from fuel P s Sleep Src ps)"
 
+
+text \<open>
+  Группа лемм, разворачивающих совместный поиск в простых случаях. Они
+  нужны, чтобы не раскрывать взаимную рекурсию в последующих
+  доказательствах.
+\<close>
+
+text \<open>
+  Из терминального состояния совместный поиск при любом топливе
+  возвращает только пустой запуск.
+\<close>
+
 lemma source_sleep_explore_terminal:
   assumes "terminal P s"
   shows "source_sleep_explore fuel P s Sleep Src = {[]}"
   by (cases fuel) (simp_all add: assms)
+
+
+text \<open>
+  Если процесс не разрешён, спит или не входит в источник,
+  \<open>source_sleep_from\<close> пропускает его и продолжает обход хвоста списка.
+\<close>
 
 lemma source_sleep_from_skip:
   assumes neg: "\<not> (enabled P p s \<and> p \<notin> Sleep \<and> p \<in> Src s)"
@@ -77,6 +155,13 @@ proof -
   show ?thesis using unfold neg by (simp only: if_False)
 qed
 
+
+text \<open>
+  Если процесс разрешён, бодрствует и входит в источник,
+  \<open>source_sleep_from\<close> объединяет запуски с этой головой и обход
+  оставшихся процессов с добавленным в сон текущим процессом.
+\<close>
+
 lemma source_sleep_from_take:
   assumes en: "enabled P p s" and awake: "p \<notin> Sleep" and src: "p \<in> Src s"
   shows "source_sleep_from fuel P s Sleep Src (p # ps) =
@@ -89,6 +174,13 @@ proof -
   have "enabled P p s \<and> p \<notin> Sleep \<and> p \<in> Src s" using en awake src by simp
   then show ?thesis by simp
 qed
+
+
+text \<open>
+  Если дочерний совместный поиск возвращает только успешные запуски, то
+  и обход списка процессов возвращает только успешные запуски. Лемма
+  поднимает индукционное предположение на \<open>source_sleep_from\<close>.
+\<close>
 
 lemma source_sleep_from_run:
   assumes ih: "\<And>P s Sleep Src w.
@@ -155,6 +247,13 @@ next
   qed
 qed
 
+
+text \<open>
+  Всякая последовательность, найденная совместным поиском, является
+  успешным запуском. Лемма нужна, чтобы результаты поиска имели
+  семантический смысл.
+\<close>
+
 lemma source_sleep_explore_run:
   "w \<in> source_sleep_explore fuel P s Sleep Src \<Longrightarrow> run P s w \<noteq> None"
 proof (induct fuel arbitrary: P s Sleep Src w)
@@ -177,6 +276,13 @@ next
     show ?thesis by (rule source_sleep_from_run[OF ih mem])
   qed
 qed
+
+
+text \<open>
+  Если дочерний поиск достигает терминального состояния, то и обход
+  списка процессов возвращает запуски, достигающие терминального
+  состояния.
+\<close>
 
 lemma source_sleep_from_maximal:
   assumes ih: "\<And>P s Sleep Src w.
@@ -247,6 +353,13 @@ next
   qed
 qed
 
+
+text \<open>
+  Всякая последовательность, найденная совместным поиском, является
+  максимальным запуском. Лемма нужна, чтобы поиск возвращал полные
+  исполнения.
+\<close>
+
 lemma source_sleep_explore_maximal:
   assumes "w \<in> source_sleep_explore fuel P s Sleep Src"
   shows "maximal_run P s w"
@@ -278,16 +391,43 @@ proof -
   then show ?thesis using assms by (auto simp: maximal_run_def)
 qed
 
+
+section \<open>Накопление сна при совместном поиске\<close>
+
+text \<open>
+  Множество \<open>source_sleep_before\<close> — сон к моменту рассмотрения процесса
+  \<open>p\<close>: исходный сон плюс меньшие процессы, которые разрешены, ещё не
+  спали и входят в источник. В отличие от \<open>sleep_before\<close>, в сон
+  попадают только процессы источника, потому что остальных поиск не
+  исследует. Определение нужно для описания пути совместного поиска.
+\<close>
+
 definition source_sleep_before ::
   "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> (state \<Rightarrow> pid set) \<Rightarrow> pid \<Rightarrow> pid set"
 where
   "source_sleep_before P s Sleep Src p =
      Sleep \<union> {q. q < p \<and> enabled P q s \<and> q \<notin> Sleep \<and> q \<in> Src s}"
 
+
+text \<open>
+  Если процесс \<open>p\<close> не спал изначально, он не принадлежит
+  \<open>source_sleep_before\<close> для себя: в это множество входят только меньшие
+  процессы. Лемма нужна, чтобы выбранный бодрствующий процесс можно было
+  исследовать.
+\<close>
+
 lemma source_sleep_before_awake:
   assumes "p \<notin> Sleep"
   shows "p \<notin> source_sleep_before P s Sleep Src p"
   using assms by (auto simp: source_sleep_before_def)
+
+
+text \<open>
+  Для процесса \<open>q\<close> сон \<open>source_sleep_before q\<close> не меняется, если
+  меньший процесс \<open>k\<close> уже учтён: либо \<open>k\<close> добавлен в сон, когда его
+  следовало исследовать, либо он и так не попадал в накопление. Лемма
+  нужна при переходе к следующему кандидату в цикле поиска.
+\<close>
 
 lemma source_sleep_before_step:
   assumes kq: "k < q"
@@ -329,24 +469,55 @@ proof (rule set_eqI)
   qed
 qed
 
+
+text \<open>
+  Множество \<open>source_sleep_reach P s Sleep Src k q\<close> — сон, накопленный
+  при обходе процессов от \<open>k\<close> до \<open>q\<close>, не включая \<open>q\<close>: исходный сон
+  плюс процессы из полуинтервала \<open>[k, q)\<close>, которые разрешены, не спали
+  и входят в источник. Определение нужно, чтобы описывать состояние сна
+  в середине цикла, когда поиск ещё не дошёл до процесса \<open>q\<close>.
+\<close>
+
 definition source_sleep_reach ::
   "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> (state \<Rightarrow> pid set) \<Rightarrow> nat \<Rightarrow> pid \<Rightarrow> pid set"
 where
   "source_sleep_reach P s Sleep Src k q =
      Sleep \<union> {r. k \<le> r \<and> r < q \<and> enabled P r s \<and> r \<notin> Sleep \<and> r \<in> Src s}"
 
+
+text \<open>
+  Группа лемм о \<open>source_sleep_reach\<close>. Они разворачивают определение и
+  нужны при индукции по расстоянию от текущего кандидата до выбранного
+  процесса.
+\<close>
+
+text \<open>Если обход ещё не начат относительно \<open>q\<close>, накопленный сон совпадает с исходным.\<close>
+
 lemma source_sleep_reach_self:
   "source_sleep_reach P s Sleep Src q q = Sleep"
   by (auto simp: source_sleep_reach_def)
+
+
+text \<open>Обход с нуля до \<open>q\<close> даёт то же множество сна, что \<open>source_sleep_before q\<close>.\<close>
 
 lemma source_sleep_reach_zero:
   "source_sleep_reach P s Sleep Src 0 q = source_sleep_before P s Sleep Src q"
   by (auto simp: source_sleep_reach_def source_sleep_before_def)
 
+
+text \<open>Если \<open>q\<close> не спал изначально, он не входит в сон, накопленный до него самого.\<close>
+
 lemma source_sleep_reach_awake:
   assumes "q \<notin> Sleep"
   shows "q \<notin> source_sleep_reach P s Sleep Src k q"
   using assms by (auto simp: source_sleep_reach_def)
+
+
+text \<open>
+  Шаг обхода с процесса \<open>k\<close> к \<open>Suc k\<close> учитывает \<open>k\<close> в сне в точности
+  тогда, когда \<open>k\<close> разрешён, бодрствует и входит в источник. Лемма
+  нужна как шаг индукции при сборке запуска с головой \<open>q\<close>.
+\<close>
 
 lemma source_sleep_reach_step:
   assumes kq: "k < q"
@@ -402,6 +573,15 @@ proof (rule set_eqI)
     qed
   qed
 qed
+
+
+text \<open>
+  Если процесс \<open>q\<close> разрешён, бодрствует, входит в источник, а хвост
+  найден дочерним поиском со сном, накопленным до \<open>q\<close>, то
+  последовательность \<open>q # v\<close> принадлежит обходу, начинающемуся с
+  процесса \<open>k \<le> q\<close>. Лемма собирает путь совместного поиска из
+  дочернего свидетеля.
+\<close>
 
 lemma source_sleep_from_ge:
   assumes kq: "k \<le> q"
@@ -541,6 +721,14 @@ proof -
   show ?thesis using gen kq awake child by blast
 qed
 
+
+text \<open>
+  Если состояние не терминально, процесс \<open>q\<close> разрешён, бодрствует и
+  входит в источник, а хвост найден дочерним поиском со сном
+  \<open>source_sleep_before q\<close>, то \<open>q # v\<close> принадлежит родительскому
+  совместному поиску. Лемма нужна шагу покрытия.
+\<close>
+
 lemma source_sleep_explore_mem:
   assumes nt: "\<not> terminal P s"
     and en: "enabled P q s"
@@ -564,6 +752,19 @@ proof -
     by (rule source_sleep_from_ge[OF _ bound en awake src child']) simp
   then show ?thesis using nt by (simp add: proc_order_def)
 qed
+
+
+section \<open>Покрытие совместного поиска\<close>
+
+text \<open>
+  Если для каждого состояния и каждого множества сна бодрствующая часть
+  источника является исходным множеством, начальный сон пуст, а длина
+  максимального запуска укладывается в топливо, то совместный поиск
+  находит эквивалентный запуск. Доказательство на каждом шаге берёт из
+  бодрствующего источника голову эквивалентного продолжения и применяет
+  индукцию по топливу. Лемма — основное покрытие поиска, сочетающего
+  источник и множества сна.
+\<close>
 
 lemma source_sleep_covers:
   assumes src: "\<forall>s' Sleep'. awake_source P s' Sleep' (Src s')"
@@ -670,6 +871,13 @@ proof -
   show ?thesis using gen fuel max sleep0 by blast
 qed
 
+
+text \<open>
+  Для программы без переходов достаточно топлива, не меньшего числа
+  оставшихся инструкций: совместный поиск покрывает каждый максимальный
+  запуск. Следствие снимает явное ограничение на длину запуска.
+\<close>
+
 corollary source_sleep_covers_jump_free:
   assumes jf: "jump_free P"
     and pc: "\<forall>r < n_procs P. pc_of s r \<le> length (code P r)"
@@ -687,14 +895,41 @@ proof -
   show ?thesis by (rule source_sleep_covers[OF src sleep0 len max])
 qed
 
+
+section \<open>Корни дерева пробуждения\<close>
+
+text \<open>
+  Множество \<open>wt_roots t\<close> — корни дерева пробуждения. У листа корнями
+  считаются все процессы: лист покрывает любую последовательность. У
+  узла корни — процессы, у которых есть поддерево. Определение нужно,
+  чтобы брать источник поиска из текущего дерева пробуждения.
+\<close>
+
 definition wt_roots :: "wtree \<Rightarrow> pid set" where
   "wt_roots t = (case t of WLeaf \<Rightarrow> UNIV | WNode ch \<Rightarrow> {p. ch p \<noteq> None})"
+
+
+text \<open>
+  Группа лемм, разворачивающих корни листа и узла. Они нужны как
+  упрощения в последующих доказательствах.
+\<close>
+
+text \<open>Корни листа \<open>WLeaf\<close> — все процессы.\<close>
 
 lemma wt_roots_leaf: "wt_roots WLeaf = UNIV"
   by (simp add: wt_roots_def)
 
+
+text \<open>Корни узла — процессы с непустым поддеревом.\<close>
+
 lemma wt_roots_node: "wt_roots (WNode ch) = {p. ch p \<noteq> None}"
   by (simp add: wt_roots_def)
+
+
+text \<open>
+  Вставка последовательности не удаляет корни: прежние корни остаются
+  корнями. Лемма нужна для монотонности источника при вставке разворота.
+\<close>
 
 lemma wt_roots_insert_subset:
   "wt_roots t \<subseteq> wt_roots (wt_insert seq t)"
@@ -730,11 +965,26 @@ next
   qed
 qed
 
+
+text \<open>
+  Если вставляется непустая последовательность с головой \<open>p\<close> в узел,
+  то \<open>p\<close> становится корнем. Лемма нужна, чтобы голова разворота
+  попадала в источник.
+\<close>
+
 lemma wt_roots_insert_head:
   assumes "seq = p # ps"
     and "t = WNode ch"
   shows "p \<in> wt_roots (wt_insert seq t)"
   using assms by (simp add: wt_roots_def)
+
+
+text \<open>
+  Если процесс \<open>p\<close> входит в список посева, он является корнем
+  посеянного дерева. Лемма следует из покрытия одноэлементной
+  последовательности и нужна, чтобы посев отмечал каждый заданный
+  процесс.
+\<close>
 
 lemma wt_seed_root:
   assumes "p \<in> set ps"
@@ -752,6 +1002,14 @@ proof -
     then show ?thesis using WNode by (simp add: wt_roots_def)
   qed
 qed
+
+
+text \<open>
+  Если список посева в точности перечисляет разрешённые и бодрствующие
+  процессы, то бодрствующие корни посеянного пустого дерева совпадают с
+  этим множеством. Лемма нужна, чтобы посев давал в точности множество
+  разрешённых бодрствующих процессов.
+\<close>
 
 lemma wt_seed_roots_enabled:
   assumes seed: "set ps = {p. enabled P p s \<and> p \<notin> Sleep}"
@@ -834,6 +1092,14 @@ proof (rule set_eqI)
   qed
 qed
 
+
+text \<open>
+  Если список посева перечисляет все разрешённые процессы и сон пуст,
+  то корни посеянного дерева образуют бодрствующий источник. Теорема
+  даёт начальный источник совместного поиска: достаточно посеять все
+  разрешённые процессы.
+\<close>
+
 theorem wakeup_seed_awake_source:
   assumes seed: "set ps = {p. enabled P p s}"
     and sleep0: "Sleep = {}"
@@ -851,15 +1117,37 @@ proof -
   then show ?thesis by (simp add: awake_source_def)
 qed
 
+
+text \<open>
+  Если корни дерева образуют бодрствующий источник, то после вставки
+  любой последовательности корни по-прежнему образуют бодрствующий
+  источник. Теорема следует из монотонности и сохранения корней при
+  вставке.
+\<close>
+
 theorem wakeup_insert_preserves_awake_source:
   assumes src: "awake_source P s Sleep (wt_roots t)"
   shows "awake_source P s Sleep (wt_roots (wt_insert seq t))"
   by (rule awake_source_mono[OF src wt_roots_insert_subset])
 
+
+text \<open>
+  Вставка последовательности разворота сохраняет свойство, что корни
+  дерева образуют бодрствующий источник. Теорема нужна, чтобы обработка
+  гонки не разрушала покрытие совместного поиска.
+\<close>
+
 theorem wakeup_reversal_preserves_awake_source:
   assumes src: "awake_source P s Sleep (wt_roots t)"
   shows "awake_source P s Sleep (wt_roots (wakeup_insert_reversal t es i q))"
   using src by (simp add: wakeup_insert_reversal_def wakeup_insert_preserves_awake_source)
+
+
+text \<open>
+  Если последовательность разворота имеет голову \<open>p\<close> и дерево является
+  узлом, то после вставки разворота \<open>p\<close> принадлежит корням. Лемма
+  нужна, чтобы голова разворота становилась доступным корнем поиска.
+\<close>
 
 lemma wakeup_reversal_root:
   assumes seq: "reversal_seq es i q = p # rest"
@@ -871,23 +1159,65 @@ proof -
   then show ?thesis by (simp add: wt_roots_def)
 qed
 
+
+section \<open>Открытая гонка и разрешённость головы разворота\<close>
+
+text \<open>
+  Предикат \<open>open_race es i q a\<close> означает следующую гонку
+  \<open>next_race es i q a\<close>, после которой нет события, связанного
+  happens-before с индексом \<open>i\<close> и принадлежащего процессу \<open>q\<close> либо
+  конфликтующего с операцией \<open>a\<close>. Определение фиксирует более сильное
+  условие «гонка ещё открыта». В этом файле оно связано с
+  \<open>next_race\<close> леммой ниже и дальше не используется: рассуждения о
+  голове разворота опираются на \<open>next_race\<close> и список \<open>notdep_indices\<close>.
+  В других теориях \<open>open_race\<close> тоже не встречается.
+\<close>
+
 definition open_race :: "vc_event list \<Rightarrow> nat \<Rightarrow> pid \<Rightarrow> op \<Rightarrow> bool" where
   "open_race es i q a \<longleftrightarrow>
      next_race es i q a \<and>
      (\<nexists>k. i < k \<and> k < length es \<and> hb es i k \<and>
           (ev_pid (es ! k) = q \<or> conflict (ev_op (es ! k)) a))"
 
+
+text \<open>
+  Открытая гонка является следующей гонкой. Лемма извлекает более слабое
+  условие из определения \<open>open_race\<close>.
+\<close>
+
 lemma open_race_imp_next_race:
   "open_race es i q a \<Longrightarrow> next_race es i q a"
   by (simp add: open_race_def)
+
+
+text \<open>
+  Группа лемм о списке \<open>notdep_indices\<close>. Они нужны, чтобы голова
+  разворота была наименьшим независимым событием после индекса гонки.
+\<close>
+
+text \<open>
+  Множество элементов \<open>notdep_indices es i\<close> — индексы после \<open>i\<close>, не
+  связанные happens-before с событием \<open>i\<close>.
+\<close>
 
 lemma notdep_indices_set:
   "set (notdep_indices es i) = {k. i < k \<and> k < length es \<and> \<not> hb es i k}"
   by (auto simp: notdep_indices_def)
 
+
+text \<open>Список \<open>notdep_indices es i\<close> строго возрастает, потому что получен фильтром упорядоченного отрезка.\<close>
+
 lemma notdep_indices_sorted:
   "sorted_wrt (<) (notdep_indices es i)"
   by (simp add: notdep_indices_def sorted_wrt_filter)
+
+
+text \<open>
+  Если список независимых индексов начинается с \<open>k\<close>, то \<open>k\<close> лежит
+  после \<open>i\<close>, не связан happens-before с \<open>i\<close>, и всякий промежуточный
+  индекс связан happens-before с \<open>i\<close>. Лемма нужна, чтобы \<open>k\<close> было
+  первым независимым событием после гонки.
+\<close>
 
 lemma notdep_hd_least:
   assumes nd: "notdep_indices es i = k # ks"
@@ -935,6 +1265,15 @@ proof -
   show ?thesis using bounds later by simp
 qed
 
+
+text \<open>
+  Если \<open>k\<close> — первый независимый индекс после \<open>i\<close>, то для всякого
+  индекса \<open>m\<close> с \<open>i \<le> m < k\<close> процессы событий \<open>m\<close> и \<open>k\<close> различны,
+  а операции независимы. Лемма нужна, чтобы разрешённость процесса
+  события \<open>k\<close> можно было перенести назад к состоянию перед событием
+  \<open>i\<close>.
+\<close>
+
 lemma notdep_hd_independent_between:
   assumes r0: "replay0 P s0 w = Some es"
     and nd: "notdep_indices es i = k # ks"
@@ -961,6 +1300,15 @@ proof -
   show ?thesis by (rule not_hb_imp_independent_events[OF m_lt k_len nhb])
 qed
 
+
+text \<open>
+  Если воспроизведение запуска успешно и индекс \<open>i\<close> допустим, то
+  префикс длины \<open>i\<close> успешен, событие \<open>i\<close> принадлежит процессу
+  \<open>w ! i\<close>, и в достигнутом состоянии этот процесс разрешён и готов
+  выполнить операцию события. Лемма связывает трассу воспроизведения с
+  состояниями исполнения.
+\<close>
+
 lemma replay0_before:
   assumes r0: "replay0 P s0 w = Some es" and i: "i < length w"
   shows "\<exists>spre.
@@ -973,6 +1321,13 @@ proof -
     using replay0_some_replay[OF r0] by blast
   show ?thesis by (rule replay_nth_step[OF rep i])
 qed
+
+
+text \<open>
+  Если процесс \<open>q\<close> не встречается в успешном запуске \<open>u\<close>, его счётчик
+  команд не меняется. Лемма нужна, чтобы следующая операция процесса
+  сохранялась на участке, где он не делал шагов.
+\<close>
 
 lemma run_pc_stable:
   assumes run_u: "run P s u = Some s'" and absent: "q \<notin> set u"
@@ -996,10 +1351,26 @@ next
   then show ?case using \<open>pc_of (exec_op p a s) q = pc_of s q\<close> by simp
 qed
 
+
+text \<open>
+  Если счётчики команд процесса совпадают в двух состояниях, совпадают и
+  его следующие операции. Лемма следует из определения \<open>next_op\<close>.
+\<close>
+
 lemma next_op_pc_eq:
   assumes "pc_of s' q = pc_of s q"
   shows "next_op P q s' = next_op P q s"
   using assms by (simp add: next_op_def)
+
+
+text \<open>
+  Если процесс события \<open>k\<close> разрешён в момент своего шага и все события
+  от \<open>i\<close> до \<open>k\<close> принадлежат другим процессам и независимы от операции
+  события \<open>k\<close>, то этот процесс разрешён уже в состоянии перед событием
+  \<open>i\<close>. Доказательство идёт назад по независимому отрезку, используя
+  сохранение счётчика команд. Лемма нужна, чтобы голова разворота была
+  разрешена в состоянии предка.
+\<close>
 
 lemma enabled_back_independent:
   assumes r0: "replay0 P s0 w = Some es"
@@ -1263,6 +1634,14 @@ proof -
   show ?thesis using gen2 ik by (rule mp)
 qed
 
+
+text \<open>
+  Если первый независимый индекс после \<open>i\<close> равен \<open>k\<close>, то процесс
+  события \<open>k\<close> разрешён в состоянии перед событием \<open>i\<close>. Лемма
+  применяет независимость промежуточных событий и перенос разрешённости
+  назад.
+\<close>
+
 lemma notdep_hd_enabled_before:
   assumes r0: "replay0 P s0 w = Some es"
     and nd: "notdep_indices es i = k # ks"
@@ -1314,8 +1693,24 @@ proof -
   qed
 qed
 
+
+text \<open>
+  Операция является операцией мьютекса, если это захват или освобождение.
+  Определение нужно, потому что разрешённость захвата и освобождения
+  зависит от владельца мьютекса, тогда как остальные операции при
+  корректности программы разрешены независимо от состояния.
+\<close>
+
 definition mutex_operation :: "op \<Rightarrow> bool" where
   "mutex_operation a \<longleftrightarrow> (case a of Lock _ \<Rightarrow> True | Unlock _ \<Rightarrow> True | _ \<Rightarrow> False)"
+
+
+text \<open>
+  Корректная операция, не являющаяся операцией мьютекса, разрешена для
+  любого процесса в любом состоянии. Лемма нужна в случае, когда разворот
+  состоит из одного гоняющегося процесса: если его операция не мьютексная,
+  разрешённость в конце запуска переносится на состояние предка.
+\<close>
 
 lemma enabled_op_nonmutex:
   assumes nm: "\<not> mutex_operation a" and wf: "op_wf P a"
@@ -1345,6 +1740,15 @@ next
   case Fence
   then show ?thesis using wf by simp
 qed
+
+
+text \<open>
+  Если \<open>next_race es i q a\<close> и после \<open>i\<close> нет независимых событий, то
+  никакое более позднее событие не принадлежит процессу \<open>q\<close>. Иначе
+  это событие было бы связано happens-before с \<open>i\<close>, что противоречит
+  определению следующей гонки. Лемма нужна, чтобы процесс \<open>q\<close> не
+  встречался в суффиксе после \<open>i\<close>.
+\<close>
 
 lemma next_race_no_later_actor:
   assumes nr: "next_race es i q a"
@@ -1396,6 +1800,16 @@ proof -
     then show False using no_later by simp
   qed
 qed
+
+
+text \<open>
+  Если разворот пуст по независимым индексам, процесс \<open>q\<close> разрешён в
+  конце запуска и готов выполнить немьютексную операцию \<open>a\<close>, то \<open>q\<close>
+  разрешён в состоянии перед событием \<open>i\<close>. Процесс \<open>q\<close> не делает
+  шагов в суффиксе, счётчик команд сохраняется, а немьютексная операция
+  разрешена в любом состоянии. Лемма покрывает случай, когда
+  последовательность разворота состоит из одного процесса \<open>q\<close>.
+\<close>
 
 lemma reversal_nil_actor_enabled:
   assumes r0: "replay0 P s0 w = Some es"
@@ -1546,6 +1960,14 @@ proof -
   qed
 qed
 
+
+text \<open>
+  Если последовательность разворота непуста, список независимых индексов
+  пуст и операция гоняющегося процесса не мьютексная, то голова разворота
+  разрешена в состоянии перед событием \<open>i\<close>. В этом случае голова
+  совпадает с процессом \<open>q\<close>.
+\<close>
+
 lemma reversal_head_enabled_nil:
   assumes r0: "replay0 P s0 w = Some es"
     and nr: "next_race es i q a"
@@ -1584,6 +2006,14 @@ proof -
   qed
 qed
 
+
+text \<open>
+  Если последовательность разворота непуста и список независимых индексов
+  начинается с \<open>k\<close>, то голова разворота, процесс события \<open>k\<close>,
+  разрешена в состоянии перед событием \<open>i\<close>. Лемма покрывает случай
+  непустого списка независимых событий.
+\<close>
+
 lemma reversal_head_enabled_cons:
   assumes r0: "replay0 P s0 w = Some es"
     and head: "reversal_seq es i q = p # rest"
@@ -1619,6 +2049,19 @@ proof -
     qed
   qed
 qed
+
+
+text \<open>
+  Если последовательность разворота непуста и либо есть независимое
+  событие после гонки, либо операция гоняющегося процесса не мьютексная,
+  то голова разворота разрешена в состоянии перед событием \<open>i\<close>.
+  Теорема объединяет два случая и нужна, чтобы вставка разворота в
+  дерево пробуждения опиралась на процесс, который действительно может
+  сделать шаг в состоянии предка. Случай пустого списка независимых
+  индексов и мьютексной операции в формулировку не входит: разрешённость
+  захвата или освобождения зависит от владельца и из конца запуска назад
+  не переносится одной лишь корректностью операции.
+\<close>
 
 theorem reversal_head_enabled_before:
   assumes r0: "replay0 P s0 w = Some es"

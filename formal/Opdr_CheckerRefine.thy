@@ -12,11 +12,36 @@ text \<open>
   the checker loop.
 \<close>
 
+text \<open>
+  Обзор файла. Проверщик последовательной согласованности восстанавливает
+  все разрешённые процессы вне множества сна, находит гонки по векторным
+  часам, исследует ребёнка и откатывает шаг перед следующим братом.
+  Здесь этот цикл записан с тем же восстановлением, часовыми гонками и
+  откатом, что и в \<open>src/main.rs\<close>. Сначала часовые гонки
+  \<open>checker_race_items\<close> отождествляются с абстрактными \<open>race_items\<close>
+  при корректном воспроизведении трассы. Затем цикл \<open>checker_explore\<close>
+  доказывается равным \<open>cover_explore\<close>, а покрытие классов Мазуркевича
+  переносится на \<open>checker_search\<close>.
+\<close>
+
+text \<open>
+  Если полное воспроизведение трассы с часами успешно, то и
+  воспроизведение без сохранения состояния \<open>replay0\<close> даёт тот же список
+  событий. Лемма нужна, чтобы применять равенства часовых и абстрактных
+  гонок, доказанные для \<open>replay0\<close>.
+\<close>
 lemma replay_imp_replay0:
   assumes "replay P s clock0 0 w = Some (es, s', C')"
   shows "replay0 P s w = Some es"
   using assms by (simp add: replay0_def)
 
+text \<open>
+  Список гонок, которые проверщик находит по векторным часам: для каждого
+  индекса, где часовая проверка \<open>clock_next_race\<close> видит гонку процесса
+  \<open>q\<close> с операцией \<open>a\<close>, записывается пара из индекса и часовой
+  последовательности обращения. Это соответствует поиску гонок в
+  \<open>src/main.rs\<close>.
+\<close>
 definition checker_race_items ::
   "vc_event list \<Rightarrow> pid \<Rightarrow> op \<Rightarrow> (nat \<times> pid list) list"
 where
@@ -24,6 +49,12 @@ where
      map (\<lambda>i. (i, clock_reversal_seq es i q))
        (filter (\<lambda>i. clock_next_race es i q a) [0..<length es])"
 
+text \<open>
+  При успешном воспроизведении трассы часовой список гонок совпадает с
+  абстрактным \<open>race_items\<close>. Совпадают и предикаты следующей гонки, и
+  последовательности обращения. Поэтому цикл проверщика вставляет те же
+  обращения, что и абстрактный поиск \<open>cover_explore\<close>.
+\<close>
 lemma checker_race_items_eq:
   assumes rep: "replay P s clock0 0 w = Some (es, s', C')"
   shows "checker_race_items es q a = race_items es q a"
@@ -45,9 +76,24 @@ proof -
     by (rule map_cong) (auto simp: seqs)
 qed
 
+text \<open>
+  Подготовка дерева в цикле проверщика совпадает с \<open>cover_ready\<close>: из дерева
+  удаляются спящие корни, затем сеются все разрешённые процессы вне сна.
+  Определение нужно, чтобы цикл проверщика явно ссылался на ту же операцию
+  восстановления, что и абстрактный покрывающий поиск.
+\<close>
 definition checker_ready :: "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> wtree \<Rightarrow> wtree" where
   "checker_ready = cover_ready"
 
+text \<open>
+  Цикл проверщика с топливом. Функция \<open>checker_explore\<close> устроена как
+  \<open>cover_explore\<close>, но гонки берутся из \<open>checker_race_items\<close>, а перед
+  переходом к следующему брату шаг откатывается: сначала
+  \<open>capture_undo\<close> запоминает сведения для отката, затем \<open>undo_op\<close>
+  восстанавливает состояние. Так цикл повторяет \<open>src/main.rs\<close>, где
+  состояние мутабельно и после рекурсии его нужно вернуть.
+  Результат — пара из множества трасс и списка найденных гонок.
+\<close>
 fun checker_explore ::
   "nat \<Rightarrow> program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> wtree \<Rightarrow> vc_event list \<Rightarrow> clock_state \<Rightarrow>
     pid list set \<times> (nat \<times> pid list) list"
@@ -81,13 +127,32 @@ where
            in ((#) p ` fst rec \<union> fst rest,
                found @ ancestor_races (length es) (snd rec) @ snd rest)))"
 
+text \<open>
+  Поиск проверщика из начального состояния: первая компонента
+  \<open>checker_explore\<close> с пустым сном, пустым деревом, пустым списком
+  событий и нулевыми часами. Это множество трасс, которое возвращает
+  формальная модель цикла из \<open>src/main.rs\<close>.
+\<close>
 definition checker_search :: "nat \<Rightarrow> program \<Rightarrow> state \<Rightarrow> pid list set" where
   "checker_search fuel P s =
      fst (checker_explore fuel P s {} wt_empty [] clock0)"
 
+text \<open>
+  Подготовка дерева проверщика равна подготовке покрывающего поиска.
+  Равенство нужно, чтобы сравнивать циклы на одном и том же готовом
+  дереве.
+\<close>
 lemma checker_ready_eq: "checker_ready P s Sleep W = cover_ready P s Sleep W"
   by (simp add: checker_ready_def)
 
+text \<open>
+  Если текущие события и часы получены корректным воспроизведением
+  пути, то \<open>checker_explore\<close> возвращает ту же пару, что и
+  \<open>cover_explore\<close>. Доказательство идёт по топливу и по счётчику цикла:
+  часовые гонки совпадают с абстрактными, откат возвращает исходное
+  состояние, а рекурсивный вызов снова корректен после расширения пути.
+  Отсюда покрытие переносится на цикл проверщика.
+\<close>
 lemma checker_explore_eq_cover:
   assumes rep: "replay P s0 clock0 0 path = Some (es, s, C)"
   shows "checker_explore fuel P s Sleep W es C = cover_explore fuel P s Sleep W es C"
@@ -187,6 +252,11 @@ next
   qed
 qed
 
+text \<open>
+  Поиск проверщика возвращает то же множество трасс, что и \<open>cover_search\<close>.
+  Начальное воспроизведение пустого пути корректно, поэтому применимо
+  равенство исследователей.
+\<close>
 lemma checker_search_eq_cover:
   "checker_search fuel P s = cover_search fuel P s"
 proof -
@@ -198,6 +268,11 @@ proof -
   then show ?thesis by (simp add: checker_search_def cover_search_def)
 qed
 
+text \<open>
+  Поиск проверщика покрывает каждый класс Мазуркевича, чей максимальный
+  прогон укладывается в топливо. Покрытие следует из покрытия
+  \<open>cover_search\<close> и равенства двух поисков.
+\<close>
 theorem checker_search_covers:
   assumes fuel: "length w \<le> fuel"
     and max: "maximal_run P s w"
@@ -208,6 +283,13 @@ proof -
   then show ?thesis using cover_search_covers[OF fuel max] by simp
 qed
 
+text \<open>
+  Для максимального прогона, укладывающегося в топливо, поиск проверщика
+  находит эквивалентную трассу с тем же итоговым состоянием по памяти
+  и регистрам. Эквивалентные трассы имеют одинаковый исход, поэтому
+  найденный представитель класса достаточен для проверки наблюдаемого
+  результата.
+\<close>
 theorem checker_search_same_outcome:
   assumes fuel: "length w \<le> fuel"
     and max: "maximal_run P s w"

@@ -10,50 +10,111 @@ text \<open>
   resource read clock. Times are 1-based execution indices.
 \<close>
 
+text \<open>
+  Эта теория задаёт векторные часы для фрагмента последовательной
+  согласованности. Сначала вводятся операции над часами, состояние часов
+  и шаг обновления по схеме проверщика. Затем повтор исполнения строит
+  список аннотированных событий. Отношение \<open>hb\<close> задаёт happens-before,
+  а предикат \<open>sees\<close> читает его по компонентам часов. Структурный инвариант
+  \<open>clock_struct\<close> и полный инвариант \<open>clock_inv\<close> связывают состояние часов
+  с исполнением. Инвариант происхождения \<open>clock_origin\<close> объясняет, откуда
+  берутся ненулевые компоненты. Главный результат: на успешном повторе
+  \<open>sees\<close> совпадает с \<open>hb\<close>. В конце разобран пример, где запись сохраняет
+  в часах сведения о предыдущих чтениях.
+\<close>
+
+section \<open>Векторные часы и операции над ними\<close>
+
+text \<open>
+  Векторные часы — функция из идентификатора процесса в натуральное время.
+  Компонента \<open>vc p\<close> хранит наибольшее известное время события процесса \<open>p\<close>.
+  Это основная структура, по которой проверщик решает happens-before.
+\<close>
+
 type_synonym vclock = "pid \<Rightarrow> nat"
+
+text \<open>
+  Нулевые часы: ни один процесс ещё не наблюдался. Ими инициализируются
+  часы процессов, записи и чтения до первого события.
+\<close>
 
 definition vc_zero :: vclock where
   "vc_zero = (\<lambda>_. 0)"
 
+text \<open>
+  Покомпонентное слияние часов берёт максимум. Так событие наследует
+  сведения из часов процесса, последней записи и чтений текущей эпохи.
+\<close>
+
 definition vc_merge :: "vclock \<Rightarrow> vclock \<Rightarrow> vclock" where
   "vc_merge u v = (\<lambda>p. max (u p) (v p))"
+
+text \<open>
+  Тик записывает в компоненту процесса \<open>p\<close> время \<open>t\<close> текущего события.
+  После тика собственные часы события совпадают с его временем исполнения.
+\<close>
 
 definition vc_tick :: "pid \<Rightarrow> nat \<Rightarrow> vclock \<Rightarrow> vclock" where
   "vc_tick p t vc = vc(p := t)"
 
+text \<open>
+  Порядок часов: каждая компонента первого вектора не больше соответствующей
+  компоненты второго. Этот порядок выражает монотонность happens-before.
+\<close>
+
 definition vc_le :: "vclock \<Rightarrow> vclock \<Rightarrow> bool" where
   "vc_le u v \<longleftrightarrow> (\<forall>p. u p \<le> v p)"
 
+text \<open>Следующие леммы — алгебраические свойства слияния, порядка и тика. Они нужны, чтобы упрощать шаг часов и сравнивать векторы.\<close>
+
+text \<open>Слияние часов коммутативно.\<close>
 lemma vc_merge_comm: "vc_merge u v = vc_merge v u"
   by (simp add: vc_merge_def max.commute)
 
+text \<open>Слияние часов ассоциативно.\<close>
 lemma vc_merge_assoc: "vc_merge (vc_merge u v) w = vc_merge u (vc_merge v w)"
   by (simp add: vc_merge_def max.assoc)
 
+text \<open>Слияние часов с самими собой ничего не меняет.\<close>
 lemma vc_merge_idem: "vc_merge u u = u"
   by (simp add: vc_merge_def)
 
+text \<open>Слияние с нулевыми часами слева ничего не меняет.\<close>
 lemma vc_merge_zero_left: "vc_merge vc_zero v = v"
   by (simp add: vc_merge_def vc_zero_def)
 
+text \<open>Слияние с нулевыми часами справа ничего не меняет.\<close>
 lemma vc_merge_zero_right: "vc_merge u vc_zero = u"
   by (simp add: vc_merge_def vc_zero_def)
 
+text \<open>Порядок часов рефлексивен.\<close>
 lemma vc_le_refl: "vc_le u u"
   by (simp add: vc_le_def)
 
+text \<open>Левый аргумент не превосходит результат слияния.\<close>
 lemma vc_le_merge_left: "vc_le u (vc_merge u v)"
   by (simp add: vc_le_def vc_merge_def)
 
+text \<open>Правый аргумент не превосходит результат слияния.\<close>
 lemma vc_le_merge_right: "vc_le v (vc_merge u v)"
   by (simp add: vc_le_def vc_merge_def)
 
+text \<open>Слияние монотонно относительно порядка часов.\<close>
 lemma vc_merge_mono:
   "vc_le u u' \<Longrightarrow> vc_le v v' \<Longrightarrow> vc_le (vc_merge u v) (vc_merge u' v')"
   by (auto simp: vc_le_def vc_merge_def intro: order_trans max.coboundedI1 max.coboundedI2)
 
+text \<open>После тика компонента процесса равна записанному времени.\<close>
 lemma vc_tick_ge: "vc_tick p t vc p = t"
   by (simp add: vc_tick_def)
+
+section \<open>Состояние часов и шаг обновления\<close>
+
+text \<open>
+  Состояние часов хранит три семейства векторов: текущие часы каждого
+  процесса, часы последней записи каждого ресурса и часы чтений ресурса
+  с момента последней записи. Это состояние сопровождает исполнение.
+\<close>
 
 datatype clock_state =
   ClockState
@@ -61,8 +122,24 @@ datatype clock_state =
     (cs_write: "resource \<Rightarrow> vclock")
     (cs_read: "resource \<Rightarrow> vclock")
 
+text \<open>
+  Начальное состояние часов: все процессы, записи и чтения имеют нулевые
+  часы. С него начинается повтор любого исполнения.
+\<close>
+
 definition clock0 :: clock_state where
   "clock0 = ClockState (\<lambda>_. vc_zero) (\<lambda>_. vc_zero) (\<lambda>_. vc_zero)"
+
+text \<open>
+  Шаг часов для процесса \<open>p\<close>, операции \<open>a\<close> и времени \<open>t\<close>. Сначала берутся
+  часы процесса. Для нелокального ресурса они сливаются с часами последней
+  записи. Если операция — запись, результат ещё сливается с часами чтений
+  текущей эпохи. Затем компонента \<open>p\<close> ставится равной \<open>t\<close>. Часы процесса
+  обновляются новым вектором. Запись запоминает этот вектор и обнуляет
+  часы чтений. Чтение сливает свои часы с часами события. Локальная
+  операция не трогает часы ресурсов. Функция возвращает новое состояние
+  и часы события.
+\<close>
 
 definition clock_step :: "pid \<Rightarrow> op \<Rightarrow> nat \<Rightarrow> clock_state \<Rightarrow> clock_state \<times> vclock" where
   "clock_step p a t C =
@@ -78,8 +155,24 @@ definition clock_step :: "pid \<Rightarrow> op \<Rightarrow> nat \<Rightarrow> c
                    else (cs_read C)(r := vc_merge (cs_read C r) vc))
       in (ClockState proc' write' read', vc))"
 
+text \<open>
+  Аннотированное событие хранит процесс, операцию, время исполнения и
+  векторные часы после шага. По этим полям позже определяются \<open>hb\<close> и \<open>sees\<close>.
+\<close>
+
 datatype vc_event =
   VcEvent (ev_pid: pid) (ev_op: op) (ev_time: nat) (ev_vc: vclock)
+
+section \<open>Повтор исполнения с аннотацией часов\<close>
+
+text \<open>
+  Повтор исполнения по списку процессов. Пустой список ничего не меняет.
+  Для головы списка берётся следующая операция процесса; если её нет или
+  она не разрешена, повтор неуспешен. Иначе выполняется шаг часов со
+  временем \<open>Suc d\<close>, операция исполняется, и повтор продолжается с
+  увеличенным индексом. Успех возвращает список событий, конечное
+  состояние программы и конечное состояние часов.
+\<close>
 
 fun replay
   :: "program \<Rightarrow> state \<Rightarrow> clock_state \<Rightarrow> nat \<Rightarrow> pid list \<Rightarrow>
@@ -99,11 +192,22 @@ where
                   | Some (es, s', C'') \<Rightarrow>
                       Some (VcEvent p a (Suc d) vc # es, s', C''))))"
 
+text \<open>
+  Повтор с нулевых часов и нулевого индекса, который возвращает только
+  список событий. Этой формой пользуются последующие теории DPOR.
+\<close>
+
 definition replay0 :: "program \<Rightarrow> state \<Rightarrow> pid list \<Rightarrow> vc_event list option" where
   "replay0 P s w =
      (case replay P s clock0 0 w of
         None \<Rightarrow> None
       | Some (es, _, _) \<Rightarrow> Some es)"
+
+text \<open>
+  Вторая компонента шага часов — тик вектора, полученного слиянием часов
+  процесса, последней записи и, для записи, чтений эпохи. Лемма раскрывает
+  определение \<open>clock_step\<close> для последующих оценок компонент.
+\<close>
 
 lemma clock_step_snd:
   "snd (clock_step p a t C) = vc_tick p t
@@ -113,9 +217,19 @@ lemma clock_step_snd:
       in if r \<noteq> RLocal \<and> is_write a then vc_merge vc1 (cs_read C r) else vc1)"
   by (simp add: clock_step_def Let_def)
 
+text \<open>
+  После шага собственная компонента часов равна переданному времени \<open>t\<close>.
+  Это обеспечивает совпадение часов события с его временем.
+\<close>
+
 lemma clock_step_time:
   "snd (clock_step p a t C) p = t"
   by (simp add: clock_step_snd vc_tick_def)
+
+text \<open>
+  Успешный повтор влечёт успешное исполнение того же списка процессов и
+  то же конечное состояние программы. Часы не меняют семантику шагов.
+\<close>
 
 lemma replay_run:
   "replay P s C d w = Some (es, s', C') \<Longrightarrow> run P s w = Some s'"
@@ -144,6 +258,12 @@ next
   ultimately show ?case by simp
 qed
 
+text \<open>
+  Если исполнение списка процессов успешно, то повтор с любых часов и
+  любого индекса тоже успешен и даёт то же конечное состояние программы.
+  Поэтому часы можно строить для всякого допустимого исполнения.
+\<close>
+
 lemma run_replay:
   "run P s w = Some s' \<Longrightarrow> \<exists>es C'. replay P s C d w = Some (es, s', C')"
 proof (induct w arbitrary: s C d s')
@@ -166,10 +286,21 @@ next
     using nxt en cs s1 rec by simp
 qed
 
+text \<open>
+  Число аннотированных событий равно длине повторённого списка процессов.
+  Индексы событий поэтому совпадают с индексами шагов.
+\<close>
+
 lemma replay_length:
   "replay P s C d w = Some (es, s', C') \<Longrightarrow> length es = length w"
   by (induct w arbitrary: s C d es s' C')
     (auto split: option.splits prod.splits if_splits)
+
+text \<open>
+  Время события с индексом \<open>i\<close> равно \<open>Suc (d + i)\<close>: времена идут подряд
+  и начинаются с единицы при \<open>d = 0\<close>. Это нужно, чтобы сравнивать часы
+  с номерами событий.
+\<close>
 
 lemma replay_times:
   assumes "replay P s C d w = Some (es, s', C')"
@@ -197,6 +328,11 @@ next
     then show ?thesis using es Suc by simp
   qed
 qed
+
+text \<open>
+  В часах события собственная компонента процесса равна времени события.
+  Это свойство входит в инварианты и используется предикатом \<open>sees\<close>.
+\<close>
 
 lemma replay_clock_pid:
   assumes "replay P s C d w = Some (es, s', C')"
@@ -226,6 +362,16 @@ next
   qed
 qed
 
+section \<open>Happens-before и наблюдение по часам\<close>
+
+text \<open>
+  Отношение happens-before на индексах событий. Правило \<open>hb_po\<close> связывает
+  более раннее и более позднее события одного процесса. Правило \<open>hb_cf\<close>
+  связывает конфликтующие события разных процессов в порядке исполнения.
+  Правило \<open>hb_tr\<close> замыкает отношение по транзитивности. Это семантический
+  порядок, который часы должны распознавать.
+\<close>
+
 inductive hb :: "vc_event list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> bool" for es where
   hb_po:
     "\<lbrakk> i < j; j < length es; ev_pid (es ! i) = ev_pid (es ! j) \<rbrakk> \<Longrightarrow> hb es i j"
@@ -236,17 +382,38 @@ inductive hb :: "vc_event list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow>
      \<Longrightarrow> hb es i j"
 | hb_tr: "\<lbrakk> hb es i j; hb es j k \<rbrakk> \<Longrightarrow> hb es i k"
 
+text \<open>
+  Если \<open>i\<close> happens-before \<open>j\<close>, то \<open>i\<close> строго меньше \<open>j\<close> и \<open>j\<close> лежит внутри
+  списка событий. Порядок согласован с порядком исполнения.
+\<close>
+
 lemma hb_bounds:
   "hb es i j \<Longrightarrow> i < j \<and> j < length es"
   by (induct rule: hb.induct) auto
 
+text \<open>
+  Happens-before иррефлексивно: событие не предшествует самому себе.
+  Это следует из строгих границ индексов.
+\<close>
+
 lemma hb_irrefl: "\<not> hb es i i"
   using hb_bounds by auto
+
+text \<open>
+  Событие \<open>j\<close> видит событие \<open>i\<close>, если \<open>i\<close> раньше \<open>j\<close> и компонента часов
+  события \<open>j\<close> для процесса события \<open>i\<close> не меньше времени события \<open>i\<close>.
+  Так проверщик читает happens-before по векторным часам.
+\<close>
 
 definition sees :: "vc_event list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> bool" where
   "sees es j i \<longleftrightarrow>
      i < j \<and> j < length es \<and>
      ev_vc (es ! j) (ev_pid (es ! i)) \<ge> ev_time (es ! i)"
+
+text \<open>
+  Если \<open>j\<close> видит \<open>i\<close>, то \<open>i\<close> строго меньше \<open>j\<close> и \<open>j\<close> лежит внутри списка.
+  Это те же границы, что у happens-before.
+\<close>
 
 lemma sees_bounds:
   "sees es j i \<Longrightarrow> i < j \<and> j < length es"
@@ -257,11 +424,23 @@ text \<open>
   of a resource, reconstructed from a concrete annotated execution.
 \<close>
 
+section \<open>Последние события исполнения\<close>
+
+text \<open>
+  Индекс последнего события процесса \<open>p\<close>, если такое событие есть.
+  По нему инвариант восстанавливает текущие часы процесса.
+\<close>
+
 definition last_index :: "vc_event list \<Rightarrow> pid \<Rightarrow> nat option" where
   "last_index es p =
      (if \<exists>i < length es. ev_pid (es ! i) = p
       then Some (Max {i. i < length es \<and> ev_pid (es ! i) = p})
       else None)"
+
+text \<open>
+  Индекс последней записи ресурса \<open>r\<close>, если такая запись есть.
+  По нему инвариант восстанавливает часы записи ресурса.
+\<close>
 
 definition last_write_index :: "vc_event list \<Rightarrow> resource \<Rightarrow> nat option" where
   "last_write_index es r =
@@ -271,6 +450,12 @@ definition last_write_index :: "vc_event list \<Rightarrow> resource \<Rightarro
                           is_write (ev_op (es ! i))})
       else None)"
 
+text \<open>
+  Событие \<open>i\<close> — чтение эпохи ресурса \<open>r\<close>, если это чтение \<open>r\<close> и оно
+  произошло после последней записи \<open>r\<close>, либо записи ещё не было.
+  Именно эти чтения хранятся в часах чтения ресурса.
+\<close>
+
 definition epoch_read :: "vc_event list \<Rightarrow> resource \<Rightarrow> nat \<Rightarrow> bool" where
   "epoch_read es r i \<longleftrightarrow>
      i < length es \<and>
@@ -278,11 +463,24 @@ definition epoch_read :: "vc_event list \<Rightarrow> resource \<Rightarrow> nat
      \<not> is_write (ev_op (es ! i)) \<and>
      (\<forall>j. last_write_index es r = Some j \<longrightarrow> j < i)"
 
+text \<open>
+  Часы чтения ресурса: покомпонентный максимум часов всех чтений текущей
+  эпохи. Если таких чтений нет, часы нулевые. Запись сливается с этим
+  вектором, чтобы увидеть читателей.
+\<close>
+
 definition last_read_clock :: "vc_event list \<Rightarrow> resource \<Rightarrow> vclock" where
   "last_read_clock es r =
      (\<lambda>q. if \<exists>i. epoch_read es r i
            then Max {ev_vc (es ! i) q | i. epoch_read es r i}
            else 0)"
+
+text \<open>
+  Последнее время чтения ресурса \<open>r\<close> процессом \<open>p\<close> в текущей эпохе, либо
+  ноль, если такого чтения нет. Определение и следующие леммы описывают
+  это время отдельно от полного вектора \<open>last_read_clock\<close>. Дальше в
+  развитии модели используется \<open>last_read_clock\<close>, а не \<open>last_read_time\<close>.
+\<close>
 
 definition last_read_time :: "vc_event list \<Rightarrow> resource \<Rightarrow> pid \<Rightarrow> nat" where
   "last_read_time es r p =
@@ -298,6 +496,18 @@ definition last_read_time :: "vc_event list \<Rightarrow> resource \<Rightarrow>
                   ev_pid (es ! i) = p \<and>
                   (\<forall>j. last_write_index es r = Some j \<longrightarrow> j < i)}
       else 0)"
+
+section \<open>Инварианты состояния часов\<close>
+
+text \<open>
+  Полный инвариант часов. Часы процесса совпадают с часами его последнего
+  события либо нулевые. Часы записи ресурса совпадают с часами последней
+  записи либо нулевые. Часы чтения равны \<open>last_read_clock\<close>. Собственная
+  компонента часов события равна его времени, а время равно индексу плюс
+  один. Для любой пары событий наблюдение \<open>sees\<close> совпадает с \<open>hb\<close>.
+  Happens-before влечёт порядок часов. Каждая компонента не больше времени
+  события. Этот инвариант — цель доказательства корректности часов.
+\<close>
 
 definition clock_inv :: "vc_event list \<Rightarrow> clock_state \<Rightarrow> bool" where
   "clock_inv es C \<longleftrightarrow>
@@ -324,6 +534,13 @@ text \<open>
   full reader clocks.
 \<close>
 
+text \<open>
+  Структурная часть инварианта: часы состояния совпадают с исполнением,
+  времена равны индексам, собственные компоненты равны временам, и все
+  компоненты ограничены временем события. Совпадение \<open>sees\<close> с \<open>hb\<close> и
+  монотонность сюда не входят: их восстанавливают после шага отдельно.
+\<close>
+
 definition clock_struct :: "vc_event list \<Rightarrow> clock_state \<Rightarrow> bool" where
   "clock_struct es C \<longleftrightarrow>
      (\<forall>p. case last_index es p of
@@ -338,13 +555,31 @@ definition clock_struct :: "vc_event list \<Rightarrow> clock_state \<Rightarrow
      (\<forall>i < length es. ev_time (es ! i) = Suc i) \<and>
      (\<forall>i < length es. \<forall>q. ev_vc (es ! i) q \<le> ev_time (es ! i))"
 
+subsection \<open>Следствия определений последних событий\<close>
+
+text \<open>
+  Полный инвариант влечёт структурный. Поэтому структурные следствия можно
+  применять и там, где уже доказан \<open>clock_inv\<close>.
+\<close>
+
 lemma clock_inv_imp_struct:
   "clock_inv es C \<Longrightarrow> clock_struct es C"
   unfolding clock_inv_def clock_struct_def by blast
 
+text \<open>
+  Последнего события процесса нет в точности тогда, когда процесс ещё не
+  встречался в исполнении. Это нужно для нулевой ветви инварианта.
+\<close>
+
 lemma last_index_none_iff:
   "last_index es p = None \<longleftrightarrow> \<not> (\<exists>i < length es. ev_pid (es ! i) = p)"
   by (simp add: last_index_def)
+
+text \<open>
+  Если последний индекс процесса равен \<open>i\<close>, то \<open>i\<close> — событие этого процесса
+  и никакое более позднее событие ему не принадлежит. Так извлекается
+  свидетель для часов процесса.
+\<close>
 
 lemma last_index_someD:
   assumes "last_index es p = Some i"
@@ -369,10 +604,21 @@ proof -
   ultimately show ?thesis by auto
 qed
 
+text \<open>
+  Последней записи ресурса нет в точности тогда, когда ресурс ещё не
+  записывался. Это нужно для нулевой ветви часов записи.
+\<close>
+
 lemma last_write_none_iff:
   "last_write_index es r = None \<longleftrightarrow>
      \<not> (\<exists>i < length es. resource_of (ev_op (es ! i)) = r \<and> is_write (ev_op (es ! i)))"
   by (auto simp: last_write_index_def)
+
+text \<open>
+  Если последний индекс записи равен \<open>i\<close>, то \<open>i\<close> — запись этого ресурса и
+  никакая более поздняя запись ему не принадлежит. Так извлекается
+  свидетель для часов записи.
+\<close>
 
 lemma last_write_someD:
   assumes "last_write_index es r = Some i"
@@ -398,15 +644,27 @@ proof -
   ultimately show ?thesis by auto
 qed
 
+text \<open>В пустом исполнении нет чтений эпохи. Это база для начальных часов чтения.\<close>
 lemma epoch_read_empty: "\<not> epoch_read [] r i"
   by (simp add: epoch_read_def)
 
+text \<open>В пустом исполнении часы чтения любого ресурса нулевые.\<close>
 lemma last_read_clock_empty: "last_read_clock [] r = vc_zero"
   by (simp add: last_read_clock_def epoch_read_empty vc_zero_def)
+
+text \<open>
+  Пустое исполнение и начальные часы удовлетворяют полному инварианту.
+  Это база индукции по повтору.
+\<close>
 
 lemma clock_inv_empty: "clock_inv [] clock0"
   by (auto simp: clock_inv_def clock0_def last_index_def last_write_index_def
         last_read_clock_empty sees_def vc_zero_def dest: hb_bounds)
+
+text \<open>
+  Множество индексов чтений эпохи конечно, потому что оно лежит среди
+  индексов исполнения. Конечность нужна, чтобы брать максимум часов.
+\<close>
 
 lemma epoch_reads_finite: "finite {i. epoch_read es r i}"
 proof -
@@ -415,9 +673,15 @@ proof -
   then show ?thesis by (rule finite_subset) simp
 qed
 
+text \<open>Если чтений эпохи нет, каждая компонента часов чтения равна нулю.\<close>
 lemma last_read_clock_none:
   "\<not> (\<exists>i. epoch_read es r i) \<Longrightarrow> last_read_clock es r q = 0"
   by (simp add: last_read_clock_def)
+
+text \<open>
+  Часы любого чтения эпохи не превосходят часы чтения ресурса. Запись,
+  сливаясь с этими часами, видит каждое такое чтение.
+\<close>
 
 lemma last_read_clock_ge:
   assumes "epoch_read es r i"
@@ -436,6 +700,12 @@ proof -
     unfolding last_read_clock_def using ex by (simp only: if_True)
   then show ?thesis using fin inS by (simp add: Max_ge)
 qed
+
+text \<open>
+  Если компонента часов чтения положительна, есть чтение эпохи, на котором
+  эта компонента достигает максимума. Свидетель нужен, чтобы проследить
+  происхождение ненулевой компоненты.
+\<close>
 
 lemma last_read_clock_witness:
   assumes pos: "last_read_clock es r q > 0"
@@ -460,6 +730,14 @@ proof -
     unfolding last_read_clock_def using ex by (simp only: if_True)
   ultimately show ?thesis by auto
 qed
+
+section \<open>Добавление события к исполнению\<close>
+
+text \<open>
+  Happens-before между двумя старыми событиями в расширенном исполнении
+  остаётся happens-before в исходном исполнении. Новое событие не создаёт
+  новых связей среди прошлых индексов.
+\<close>
 
 lemma hb_snoc_old_gen:
   assumes "hb xs i j"
@@ -488,9 +766,17 @@ next
   ultimately show ?case by (rule hb.hb_tr)
 qed
 
+text \<open>Частный случай \<open>hb_snoc_old_gen\<close> для исполнения вида \<open>es @ [e]\<close>.\<close>
 lemma hb_snoc_old:
   "hb (es @ [e]) i j \<Longrightarrow> i < length es \<Longrightarrow> j < length es \<Longrightarrow> hb es i j"
   by (rule hb_snoc_old_gen) simp_all
+
+text \<open>
+  Если старое событие happens-before нового последнего события, то либо
+  они одного процесса, либо конфликтуют, либо есть промежуточное старое
+  событие, которое уже связано с новым прямым правилом. Так раскладывается
+  транзитивная связь с новым событием.
+\<close>
 
 lemma hb_snoc_into_last_gen:
   assumes "hb xs i n"
@@ -543,6 +829,7 @@ next
   qed
 qed
 
+text \<open>Частный случай \<open>hb_snoc_into_last_gen\<close> для последнего индекса \<open>length es\<close>.\<close>
 lemma hb_snoc_into_last:
   "hb (es @ [e]) i (length es) \<Longrightarrow> i < length es \<Longrightarrow>
      ev_pid (es ! i) = ev_pid e \<or>
@@ -551,9 +838,20 @@ lemma hb_snoc_into_last:
         (ev_pid (es ! j) = ev_pid e \<or> conflict (ev_op (es ! j)) (ev_op e)))"
   by (rule hb_snoc_into_last_gen) simp_all
 
+text \<open>
+  Старый индекс в расширенном списке указывает на то же событие.
+  Это техническая рамка для переноса свойств на \<open>es @ [e]\<close>.
+\<close>
+
 lemma nth_append_old:
   "i < length es \<Longrightarrow> (es @ [e]) ! i = es ! i"
   by (simp add: nth_append)
+
+text \<open>
+  Для двух старых индексов happens-before в расширенном исполнении
+  совпадает с happens-before в исходном. Добавление события не меняет
+  порядок среди прошлых событий.
+\<close>
 
 lemma hb_snoc_same:
   assumes i: "i < length es"
@@ -579,10 +877,24 @@ next
   qed
 qed
 
+text \<open>
+  Для двух старых индексов предикат \<open>sees\<close> в расширенном исполнении
+  совпадает с \<open>sees\<close> в исходном: часы старых событий не меняются.
+\<close>
+
 lemma sees_snoc_old:
   assumes i: "i < length es" and j: "j < length es"
   shows "sees (es @ [e]) j i \<longleftrightarrow> sees es j i"
   using i j by (simp add: sees_def nth_append)
+
+section \<open>Проекции шага часов\<close>
+
+text \<open>
+  Часы события после шага равны тику результата слияния. Для локальной
+  операции сливать нечего. Для чтения сливаются часы процесса и последней
+  записи. Для записи добавляются часы чтений эпохи. Лемма даёт явную
+  формулу часов нового события.
+\<close>
 
 lemma clock_step_vc:
   assumes "clock_step p a t C = (C', vc)"
@@ -608,6 +920,9 @@ next
   qed
 qed
 
+text \<open>Следующие леммы описывают, как шаг часов обновляет поля состояния. Они нужны как рамки при доказательстве сохранения инварианта.\<close>
+
+text \<open>Часы процессов обновляются только у исполнившего шаг процесса.\<close>
 lemma clock_step_proc:
   assumes "clock_step p a t C = (C', vc)"
   shows "cs_proc C' = (cs_proc C)(p := vc)"
@@ -616,6 +931,7 @@ proof -
   then show ?thesis using assms by (simp add: clock_step_def Let_def)
 qed
 
+text \<open>Часы записи меняются только у ресурса нелокальной записи.\<close>
 lemma clock_step_write:
   assumes "clock_step p a t C = (C', vc)"
   shows "cs_write C' =
@@ -627,6 +943,7 @@ proof -
   ultimately show ?thesis using assms by (simp add: clock_step_def Let_def)
 qed
 
+text \<open>Часы чтения обнуляются записью и сливаются чтением того же ресурса.\<close>
 lemma clock_step_read:
   assumes step: "clock_step p a t C = (C', vc)"
   shows "cs_read C' =
@@ -645,13 +962,29 @@ proof -
   show ?thesis using c_eq vc_eq raw by simp
 qed
 
+text \<open>
+  Тик процесса \<open>p\<close> не меняет компоненту другого процесса. Поэтому чужие
+  компоненты нового события равны результату слияния до тика.
+\<close>
+
 lemma vc_tick_other:
   "q \<noteq> p \<Longrightarrow> vc_tick p t vc q = vc q"
   by (simp add: vc_tick_def)
 
+text \<open>
+  Каждая компонента слияния не меньше соответствующей компоненты любого
+  из аргументов. Так шаг наследует сведения из часов процесса, записи и чтения.
+\<close>
+
 lemma vc_merge_ge:
   "vc_merge u v q \<ge> u q" "vc_merge u v q \<ge> v q"
   by (simp_all add: vc_merge_def)
+
+text \<open>
+  Повтор конкатенации списков равен повтору префикса, а затем суффикса
+  из достигнутого состояния, с индексом, сдвинутым на длину префикса.
+  События склеиваются. Это нужно, чтобы разбирать повтор по последнему шагу.
+\<close>
 
 lemma replay_append:
   "replay P s C d (u @ v) =
@@ -662,6 +995,13 @@ lemma replay_append:
              None \<Rightarrow> None
            | Some (es', s2, C2) \<Rightarrow> Some (es @ es', s2, C2)))"
   by (induct u arbitrary: s C d) (auto split: option.splits prod.splits if_splits)
+
+section \<open>Обновление последних событий\<close>
+
+text \<open>
+  После добавления события последний индекс его процесса становится новым
+  индексом, а для остальных процессов не меняется.
+\<close>
 
 lemma last_index_snoc:
   "last_index (es @ [e]) p =
@@ -683,6 +1023,11 @@ next
     using False by (auto simp: nth_append less_Suc_eq)
   then show ?thesis using False by (auto simp: last_index_def)
 qed
+
+text \<open>
+  После записи ресурса последний индекс записи становится новым индексом.
+  Иначе последний индекс записи не меняется.
+\<close>
 
 lemma last_write_snoc:
   "last_write_index (es @ [e]) r =
@@ -719,6 +1064,9 @@ next
   then show ?thesis using False by (auto simp: last_write_index_def)
 qed
 
+text \<open>Следующие леммы описывают изменение \<open>last_read_time\<close> при добавлении события. В дальнейших теориях они не используются: часы чтений ведутся через \<open>last_read_clock\<close>.\<close>
+
+text \<open>После записи ресурса последние времена чтений эпохи обнуляются.\<close>
 lemma last_read_time_snoc_write:
   assumes wr: "resource_of (ev_op e) = r \<and> is_write (ev_op e)"
   shows "last_read_time (es @ [e]) r p = 0"
@@ -768,6 +1116,7 @@ proof -
   qed
 qed
 
+text \<open>Событие, которое не есть чтение этого процесса данного ресурса, не меняет последнее время чтения.\<close>
 lemma last_read_time_snoc_other:
   assumes nw: "\<not> (resource_of (ev_op e) = r \<and> is_write (ev_op e))"
     and nr: "\<not> (resource_of (ev_op e) = r \<and> \<not> is_write (ev_op e) \<and> ev_pid e = p)"
@@ -931,6 +1280,7 @@ proof -
   qed
 qed
 
+text \<open>Новое чтение процесса становится его последним временем чтения эпохи.\<close>
 lemma last_read_time_snoc_read:
   assumes rd: "resource_of (ev_op e) = r \<and> \<not> is_write (ev_op e) \<and> ev_pid e = p"
     and tm: "ev_time e = Suc (length es)"
@@ -994,6 +1344,11 @@ proof -
   ultimately show ?thesis using max_eq by (simp add: last_read_time_def)
 qed
 
+section \<open>Извлечение конъюнктов инвариантов\<close>
+
+text \<open>Следующие леммы извлекают отдельные конъюнкты полного инварианта \<open>clock_inv\<close>. Они нужны в доказательствах сохранения инварианта и характеризации happens-before.\<close>
+
+text \<open>Часы процесса в состоянии равны часам его последнего события либо нулю.\<close>
 lemma clock_inv_proc:
   assumes "clock_inv es C"
   shows "cs_proc C p = (case last_index es p of None \<Rightarrow> vc_zero | Some i \<Rightarrow> ev_vc (es ! i))"
@@ -1010,6 +1365,7 @@ proof -
   then show ?thesis by (simp split: option.splits)
 qed
 
+text \<open>Часы записи ресурса равны часам последней записи либо нулю.\<close>
 lemma clock_inv_write:
   assumes "clock_inv es C" and "r \<noteq> RLocal"
   shows "cs_write C r = (case last_write_index es r of None \<Rightarrow> vc_zero | Some i \<Rightarrow> ev_vc (es ! i))"
@@ -1027,6 +1383,7 @@ proof -
   then show ?thesis by (simp split: option.splits)
 qed
 
+text \<open>Часы чтения ресурса равны \<open>last_read_clock\<close>.\<close>
 lemma clock_inv_read:
   assumes "clock_inv es C" and "r \<noteq> RLocal"
   shows "cs_read C r = last_read_clock es r"
@@ -1036,6 +1393,7 @@ proof -
   then show ?thesis using assms(2) by blast
 qed
 
+text \<open>Время события равно его индексу плюс один.\<close>
 lemma clock_inv_time:
   assumes "clock_inv es C" and "i < length es"
   shows "ev_time (es ! i) = Suc i"
@@ -1045,6 +1403,7 @@ proof -
   then show ?thesis using assms(2) by blast
 qed
 
+text \<open>Собственная компонента часов события равна времени события.\<close>
 lemma clock_inv_pid:
   assumes "clock_inv es C" and "i < length es"
   shows "ev_vc (es ! i) (ev_pid (es ! i)) = ev_time (es ! i)"
@@ -1054,6 +1413,7 @@ proof -
   then show ?thesis using assms(2) by blast
 qed
 
+text \<open>На паре событий наблюдение по часам совпадает с happens-before.\<close>
 lemma clock_inv_sees:
   assumes "clock_inv es C" and "i < length es" and "j < length es" and "i < j"
   shows "sees es j i \<longleftrightarrow> hb es i j"
@@ -1063,6 +1423,7 @@ proof -
   then show ?thesis using assms(2-4) by blast
 qed
 
+text \<open>Happens-before влечёт порядок векторных часов событий.\<close>
 lemma clock_inv_mono:
   assumes "clock_inv es C" and "hb es i j"
   shows "vc_le (ev_vc (es ! i)) (ev_vc (es ! j))"
@@ -1072,6 +1433,7 @@ proof -
   then show ?thesis using assms(2) by blast
 qed
 
+text \<open>Каждая компонента часов события не больше времени события.\<close>
 lemma clock_inv_bound:
   assumes "clock_inv es C" and "i < length es"
   shows "ev_vc (es ! i) q \<le> ev_time (es ! i)"
@@ -1081,6 +1443,11 @@ proof -
   then show ?thesis using assms(2) by blast
 qed
 
+subsection \<open>Конъюнкты структурного инварианта\<close>
+
+text \<open>Следующие леммы извлекают конъюнкты структурного инварианта \<open>clock_struct\<close>. Они нужны, пока семантические свойства ещё не восстановлены.\<close>
+
+text \<open>Часы процесса совпадают с часами его последнего события либо нулевые.\<close>
 lemma clock_struct_proc:
   assumes "clock_struct es C"
   shows "cs_proc C p = (case last_index es p of None \<Rightarrow> vc_zero | Some i \<Rightarrow> ev_vc (es ! i))"
@@ -1097,6 +1464,7 @@ proof -
   then show ?thesis by (simp split: option.splits)
 qed
 
+text \<open>Часы записи ресурса совпадают с часами последней записи либо нулевые.\<close>
 lemma clock_struct_write:
   assumes "clock_struct es C" and "r \<noteq> RLocal"
   shows "cs_write C r = (case last_write_index es r of None \<Rightarrow> vc_zero | Some i \<Rightarrow> ev_vc (es ! i))"
@@ -1114,6 +1482,7 @@ proof -
   then show ?thesis by (simp split: option.splits)
 qed
 
+text \<open>Часы чтения ресурса совпадают с \<open>last_read_clock\<close>.\<close>
 lemma clock_struct_read:
   assumes "clock_struct es C" and "r \<noteq> RLocal"
   shows "cs_read C r = last_read_clock es r"
@@ -1123,6 +1492,7 @@ proof -
   then show ?thesis using assms(2) by blast
 qed
 
+text \<open>Время события равно индексу плюс один.\<close>
 lemma clock_struct_time:
   assumes "clock_struct es C" and "i < length es"
   shows "ev_time (es ! i) = Suc i"
@@ -1132,6 +1502,7 @@ proof -
   then show ?thesis using assms(2) by blast
 qed
 
+text \<open>Собственная компонента часов события равна времени события.\<close>
 lemma clock_struct_pid:
   assumes "clock_struct es C" and "i < length es"
   shows "ev_vc (es ! i) (ev_pid (es ! i)) = ev_time (es ! i)"
@@ -1141,6 +1512,7 @@ proof -
   then show ?thesis using assms(2) by blast
 qed
 
+text \<open>Каждая компонента часов события не больше времени события.\<close>
 lemma clock_struct_bound:
   assumes "clock_struct es C" and "i < length es"
   shows "ev_vc (es ! i) q \<le> ev_time (es ! i)"
@@ -1150,14 +1522,29 @@ proof -
   then show ?thesis using assms(2) by blast
 qed
 
+text \<open>
+  Пустое исполнение и начальные часы удовлетворяют структурному инварианту.
+  Это база индукции, где ещё не используется совпадение \<open>sees\<close> с \<open>hb\<close>.
+\<close>
+
 lemma clock_struct_empty: "clock_struct [] clock0"
   by (rule clock_inv_imp_struct[OF clock_inv_empty])
+
+section \<open>Часы чтения после нового события\<close>
+
+text \<open>
+  Если новое событие не является записью ресурса \<open>r\<close>, последний индекс
+  записи \<open>r\<close> не меняется. Это покрывает чтения и чужие операции.
+\<close>
 
 lemma last_write_snoc_read:
   assumes "\<not> is_write (ev_op e) \<or> resource_of (ev_op e) \<noteq> r"
   shows "last_write_index (es @ [e]) r = last_write_index es r"
   using assms by (auto simp: last_write_snoc)
 
+text \<open>Следующие леммы описывают изменение эпохи чтения и часов чтения при добавлении события. Они нужны для сохранения равенства \<open>cs_read\<close> и \<open>last_read_clock\<close>.\<close>
+
+text \<open>После записи ресурса в новой эпохе нет чтений этого ресурса.\<close>
 lemma epoch_read_snoc_write:
   assumes wr: "resource_of (ev_op e) = r \<and> is_write (ev_op e)"
   shows "\<not> epoch_read (es @ [e]) r i"
@@ -1170,6 +1557,7 @@ proof
   then show False by simp
 qed
 
+text \<open>После записи ресурса часы чтения становятся нулевыми.\<close>
 lemma last_read_clock_snoc_write:
   assumes wr: "resource_of (ev_op e) = r \<and> is_write (ev_op e)"
   shows "last_read_clock (es @ [e]) r = vc_zero"
@@ -1179,6 +1567,7 @@ proof -
   then show ?thesis by (simp add: last_read_clock_def vc_zero_def)
 qed
 
+text \<open>Событие другого ресурса не меняет множество чтений эпохи.\<close>
 lemma epoch_read_snoc_other:
   assumes nr: "resource_of (ev_op e) \<noteq> r"
   shows "epoch_read (es @ [e]) r i \<longleftrightarrow> epoch_read es r i"
@@ -1205,6 +1594,7 @@ proof -
   qed
 qed
 
+text \<open>Событие другого ресурса не меняет часы чтения.\<close>
 lemma last_read_clock_snoc_other:
   assumes nr: "resource_of (ev_op e) \<noteq> r"
   shows "last_read_clock (es @ [e]) r = last_read_clock es r"
@@ -1233,6 +1623,7 @@ proof (rule ext)
   qed
 qed
 
+text \<open>Новое чтение ресурса добавляет свой индекс к чтениям эпохи.\<close>
 lemma epoch_read_snoc_read:
   assumes rd: "resource_of (ev_op e) = r \<and> \<not> is_write (ev_op e)"
   shows "epoch_read (es @ [e]) r i \<longleftrightarrow> epoch_read es r i \<or> i = length es"
@@ -1273,6 +1664,7 @@ proof -
   qed
 qed
 
+text \<open>После чтения часы чтения становятся максимумом старых часов и часов нового события.\<close>
 lemma last_read_clock_snoc_read:
   assumes rd: "resource_of (ev_op e) = r \<and> \<not> is_write (ev_op e)"
   shows "last_read_clock (es @ [e]) r q = max (last_read_clock es r q) (ev_vc e q)"
@@ -1353,6 +1745,14 @@ proof -
   qed
 qed
 
+subsection \<open>Сохранение структурного инварианта шагом\<close>
+
+text \<open>
+  После шага часов поле \<open>cs_read\<close> совпадает с \<open>last_read_clock\<close> расширенного
+  исполнения. Запись обнуляет эпоху, чтение сливает часы, прочие операции
+  не трогают данный ресурс. Это сохраняет структурный конъюнкт чтения.
+\<close>
+
 lemma clock_read_snoc:
   assumes inv: "clock_struct es C"
     and step: "clock_step p a (Suc (length es)) C = (C', vc)"
@@ -1420,6 +1820,14 @@ proof (rule ext)
     qed
   qed
 qed
+
+text \<open>
+  Если до шага выполнен структурный инвариант, то после добавления нового
+  события выполнены все структурные конъюнкты: часы процессов, записи и
+  чтения совпадают с исполнением, времена и собственные компоненты
+  согласованы, и компоненты ограничены временем. Семантические свойства
+  \<open>sees\<close> и монотонность здесь ещё не утверждаются.
+\<close>
 
 lemma clock_inv_struct_snoc:
   assumes inv: "clock_struct es C"
@@ -1723,6 +2131,15 @@ proof -
   show ?thesis using proc_ok write_ok read_ok pid_ok time_ok bound_ok by simp
 qed
 
+section \<open>Происхождение компонент часов\<close>
+
+text \<open>
+  Происхождение часов: каждая ненулевая компонента часов события равна
+  времени некоторого события того же процесса, которое либо совпадает с
+  данным событием, либо happens-before него. Так ненулевая компонента
+  всегда указывает на конкретное прошлое событие.
+\<close>
+
 definition clock_origin :: "vc_event list \<Rightarrow> bool" where
   "clock_origin es \<longleftrightarrow>
      (\<forall>i < length es. \<forall>q.
@@ -1732,8 +2149,14 @@ definition clock_origin :: "vc_event list \<Rightarrow> bool" where
              ev_time (es ! m) = ev_vc (es ! i) q \<and>
              (m = i \<or> hb es m i)))"
 
+text \<open>Пустое исполнение удовлетворяет инварианту происхождения: событий нет.\<close>
 lemma clock_origin_empty: "clock_origin []"
   by (simp add: clock_origin_def)
+
+text \<open>
+  При полном инварианте равные времена двух событий означают равные индексы.
+  Поэтому время однозначно определяет событие.
+\<close>
 
 lemma time_index_eq:
   assumes inv: "clock_inv es C"
@@ -1745,6 +2168,11 @@ proof -
     using inv i j eq by (simp add: clock_inv_time)
   then show ?thesis by simp
 qed
+
+text \<open>
+  Две записи существования чтения эпохи отличаются только формой квантора.
+  Эквивалентность нужна, чтобы раскрывать \<open>last_read_time\<close>.
+\<close>
 
 lemma last_read_ex_iff:
   "(\<exists>i. i < length es \<and>
@@ -1759,6 +2187,11 @@ lemma last_read_ex_iff:
         ev_pid (es ! i) = p \<and>
         (\<forall>j. last_write_index es r = Some j \<longrightarrow> j < i))"
   by blast
+
+text \<open>
+  Положительное последнее время чтения достигается на конкретном чтении
+  эпохи того же процесса. Свидетель нужен для разбора ненулевого времени.
+\<close>
 
 lemma last_read_time_witness:
   assumes t: "last_read_time es r p = t" and pos: "t > 0"
@@ -1830,6 +2263,11 @@ proof -
   ultimately show ?thesis by blast
 qed
 
+text \<open>
+  Время любого чтения эпохи процесса не превосходит последнее время чтения
+  этого процесса. Определение берёт максимум таких времён.
+\<close>
+
 lemma last_read_time_ge:
   assumes i: "i < length es"
     and res: "resource_of (ev_op (es ! i)) = r"
@@ -1872,6 +2310,13 @@ proof -
   ultimately show ?thesis by simp
 qed
 
+subsection \<open>Связь нового события с прошлым\<close>
+
+text \<open>
+  Старое событие того же процесса happens-before нового последнего события
+  по правилу программного порядка.
+\<close>
+
 lemma hb_snoc_po_last:
   assumes "i < length es" and "ev_pid (es ! i) = ev_pid e"
   shows "hb (es @ [e]) i (length es)"
@@ -1881,6 +2326,11 @@ proof (rule hb.hb_po)
   show "ev_pid ((es @ [e]) ! i) = ev_pid ((es @ [e]) ! length es)"
     using assms by (simp add: nth_append)
 qed
+
+text \<open>
+  Старое конфликтующее событие другого процесса happens-before нового
+  последнего события по правилу конфликта.
+\<close>
 
 lemma hb_snoc_cf_last:
   assumes "i < length es"
@@ -1896,6 +2346,11 @@ proof (rule hb.hb_cf)
     using assms by (simp add: nth_append)
 qed
 
+text \<open>
+  Happens-before между старыми событиями сохраняется после добавления
+  нового события. Это обратное направление к \<open>hb_snoc_old\<close>.
+\<close>
+
 lemma hb_lift_snoc:
   assumes "hb es i j"
   shows "hb (es @ [e]) i j"
@@ -1905,6 +2360,13 @@ proof -
   moreover have "j < length es" using bounds by simp
   ultimately show ?thesis using assms by (simp add: hb_snoc_same)
 qed
+
+text \<open>
+  Если при полном инварианте и происхождении часов компонента события \<open>j\<close>
+  для процесса события \<open>i\<close> не меньше времени \<open>i\<close>, то \<open>i\<close> не позже \<open>j\<close>, и
+  при строгом порядке \<open>i\<close> happens-before \<open>j\<close>. Так наблюдение часов даёт
+  happens-before.
+\<close>
 
 lemma clock_knows:
   assumes inv: "clock_inv es C"
@@ -1983,6 +2445,13 @@ proof -
   qed
 qed
 
+text \<open>
+  Для процесса, отличного от исполнившего шаг, компонента новых часов
+  равна результату слияния без тика: часы процесса, последней записи и,
+  для записи, чтений эпохи. Формула нужна, чтобы проследить источник
+  ненулевой чужой компоненты.
+\<close>
+
 lemma clock_step_vc_other:
   assumes step: "clock_step p a t C = (C', vc)" and qp: "q \<noteq> p"
   shows "vc q =
@@ -2015,6 +2484,13 @@ proof -
     using vc_eq qp by (simp add: vc_tick_other)
   then show ?thesis by (simp add: Let_def vc_merge_def)
 qed
+
+text \<open>
+  Если ненулевая компонента старого события происходит из некоторого
+  события процесса \<open>q\<close>, и это старое событие happens-before нового, то
+  то же происхождение переносится на новое исполнение. Лемма сохраняет
+  свидетеля происхождения при добавлении события.
+\<close>
 
 lemma origin_from_old_event:
   assumes orig: "clock_origin es"
@@ -2070,6 +2546,11 @@ proof -
   show ?thesis using m_lt m_le pid_new time_new hb_m by blast
 qed
 
+text \<open>
+  Последнее событие процесса happens-before нового события того же процесса.
+  Через эту связь новое событие наследует происхождение часов процесса.
+\<close>
+
 lemma last_proc_hb_snoc:
   assumes li: "last_index es p = Some k" and ep: "ev_pid e = p"
   shows "hb (es @ [e]) k (length es)"
@@ -2082,6 +2563,12 @@ proof -
     show "ev_pid (es ! k) = ev_pid e" using pidk ep by simp
   qed
 qed
+
+text \<open>
+  Последняя запись ресурса happens-before нового события, которое трогает
+  тот же нелокальный ресурс: либо это тот же процесс, либо конфликт.
+  Через эту связь наследуется происхождение часов записи.
+\<close>
 
 lemma last_write_hb_snoc:
   assumes lw: "last_write_index es r = Some k"
@@ -2105,6 +2592,11 @@ proof -
   qed
 qed
 
+text \<open>
+  Чтение ресурса happens-before новой записи того же нелокального ресурса.
+  Через эту связь запись наследует происхождение часов чтения эпохи.
+\<close>
+
 lemma last_read_hb_snoc:
   assumes rd: "resource_of (ev_op (es ! i)) = r"
     and nw: "\<not> is_write (ev_op (es ! i))"
@@ -2122,6 +2614,13 @@ next
     using rd res_e nl wr_e by (simp add: conflict_def)
   show ?thesis by (rule hb_snoc_cf_last[OF i False cf])
 qed
+
+text \<open>
+  Если до шага выполнены структурный инвариант и происхождение, то после
+  добавления события происхождение сохраняется. Для старых событий
+  свидетель переносится. Для нового события ненулевая чужая компонента
+  приходит из часов процесса, записи или чтения и потому имеет свидетеля.
+\<close>
 
 lemma clock_origin_snoc:
   assumes inv: "clock_struct es C"
@@ -2406,6 +2905,12 @@ proof (unfold clock_origin_def, intro allI impI)
   qed
 qed
 
+text \<open>
+  Вариант \<open>clock_knows\<close>, которому вместо полного инварианта достаточно
+  согласованности времён с индексами и происхождения часов. Он нужен,
+  когда совпадение \<open>sees\<close> с \<open>hb\<close> ещё только доказывается.
+\<close>
+
 lemma clock_knows_origin:
   assumes times: "\<forall>i < length es. ev_time (es ! i) = Suc i"
     and orig: "clock_origin es"
@@ -2482,6 +2987,13 @@ proof -
   qed
 qed
 
+section \<open>Новое событие видит предшественников\<close>
+
+text \<open>
+  Чужая компонента новых часов не меньше той же компоненты текущих часов
+  процесса. Шаг наследует программный порядок.
+\<close>
+
 lemma clock_step_ge_proc:
   assumes step: "clock_step p a t C = (C', vc)" and qp: "q \<noteq> p"
   shows "cs_proc C p q \<le> vc q"
@@ -2495,6 +3007,11 @@ proof -
     by (rule clock_step_vc_other[OF step qp])
   show ?thesis using vc_q by (simp add: max.coboundedI1)
 qed
+
+text \<open>
+  Новое событие видит каждое прошлое событие того же процесса: собственная
+  компонента новых часов равна новому времени, которое больше прошлых времён.
+\<close>
 
 lemma sees_new_po:
   assumes step: "clock_step p a (Suc (length es)) C = (C', vc)"
@@ -2525,6 +3042,12 @@ proof -
   qed
 qed
 
+text \<open>
+  Если новое событие видит старое, то при согласованных временах и
+  происхождении старое событие happens-before нового. Это направление
+  \<open>sees\<close> влечёт \<open>hb\<close> для пары с новым событием.
+\<close>
+
 lemma sees_snoc_imp_hb:
   assumes times: "\<forall>k < length (es @ [e]). ev_time ((es @ [e]) ! k) = Suc k"
     and orig: "clock_origin (es @ [e])"
@@ -2544,6 +3067,11 @@ proof -
   then show ?thesis using i by simp
 qed
 
+text \<open>
+  Для нелокальной операции чужая компонента новых часов не меньше той же
+  компоненты часов последней записи ресурса. Шаг видит последнюю запись.
+\<close>
+
 lemma clock_step_ge_write:
   assumes step: "clock_step p a t C = (C', vc)"
     and nl: "resource_of a \<noteq> RLocal"
@@ -2559,6 +3087,11 @@ proof -
     by (rule clock_step_vc_other[OF step qp])
   show ?thesis using vc_q nl by (simp add: max.coboundedI1 max.coboundedI2)
 qed
+
+text \<open>
+  Для нелокальной записи чужая компонента новых часов не меньше той же
+  компоненты часов чтения эпохи. Запись видит читателей после последней записи.
+\<close>
 
 lemma clock_step_ge_read:
   assumes step: "clock_step p a t C = (C', vc)"
@@ -2576,6 +3109,13 @@ proof -
     by (rule clock_step_vc_other[OF step qp])
   show ?thesis using vc_q nl wr by (simp add: max.coboundedI2)
 qed
+
+text \<open>
+  При полном инварианте новое событие видит каждое прошлое конфликтующее
+  событие другого процесса. Если прошлое событие — запись, сведения идут
+  через последнюю запись. Если это чтение, то либо его уже перекрыла более
+  поздняя запись, либо оно ещё в эпохе и видно через часы чтения.
+\<close>
 
 lemma sees_new_cf:
   assumes inv: "clock_inv es C"
@@ -2730,6 +3270,13 @@ proof -
   qed
 qed
 
+subsection \<open>Монотонность часов нового события\<close>
+
+text \<open>
+  Часы прошлого события того же процесса не превосходят часы нового события.
+  Это монотонность шага вдоль программного порядка.
+\<close>
+
 lemma mono_new_po:
   assumes inv: "clock_inv es C"
     and step: "clock_step p a (Suc (length es)) C = (C', vc)"
@@ -2793,6 +3340,12 @@ proof (unfold vc_le_def, intro allI)
   qed
 qed
 
+text \<open>
+  Если прошлое событие связано с новым напрямую — тот же процесс или
+  конфликт — то новое событие его видит. Это базовый случай направления
+  \<open>hb\<close> влечёт \<open>sees\<close>.
+\<close>
+
 lemma hb_new_imp_sees_direct:
   assumes inv: "clock_inv es C"
     and step: "clock_step p a (Suc (length es)) C = (C', vc)"
@@ -2814,6 +3367,12 @@ next
   then have cf: "conflict (ev_op (es ! i)) a" using direct by simp
   show ?thesis by (rule sees_new_cf[OF inv step e_def i False cf])
 qed
+
+text \<open>
+  Часы прошлой конфликтующей записи другого процесса не превосходят часы
+  нового события. Сведения проходят через последнюю запись ресурса и
+  монотонность до неё.
+\<close>
 
 lemma mono_new_cf_write:
   assumes inv: "clock_inv es C"
@@ -2895,9 +3454,19 @@ proof (unfold vc_le_def, intro allI)
   qed
 qed
 
+text \<open>
+  Порядок часов транзитивен. Это нужно, чтобы склеивать монотонность
+  через промежуточное событие.
+\<close>
+
 lemma vc_le_trans:
   "vc_le u v \<Longrightarrow> vc_le v w \<Longrightarrow> vc_le u w"
   unfolding vc_le_def by (meson order_trans)
+
+text \<open>
+  Более раннее событие happens-before более поздней записи того же
+  нелокального ресурса: либо программный порядок, либо конфликт.
+\<close>
 
 lemma hb_old_read_write:
   assumes i: "i < length es" and j: "j < length es" and ij: "i < j"
@@ -2924,6 +3493,12 @@ next
       using res nl wr by (simp add: conflict_def)
   qed
 qed
+
+text \<open>
+  Если прошлое конфликтующее чтение уже перекрыто более поздней записью
+  того же ресурса, монотонность нового шага получается транзитивно через
+  эту запись.
+\<close>
 
 lemma mono_new_cf_read_easy:
   assumes inv: "clock_inv es C"
@@ -2961,6 +3536,14 @@ proof -
   show ?thesis by (rule vc_le_trans[OF mono_ij mono_j])
 qed
 
+text \<open>
+  Если операция — нелокальное чтение, то для процесса \<open>pid\<close> чужая компонента
+  часов после шага равна максимуму часов этого процесса и часов последней
+  записи ресурса. Утверждение выписано для шага процесса \<open>pid\<close>; посылка
+  \<open>clock_step p a t C = (C', vc)\<close> в доказательстве не используется.
+  В этой теории лемма дальше не применяется.
+\<close>
+
 lemma clock_step_vc_read_other:
   assumes step: "clock_step p a t C = (C', vc)"
     and rd: "\<not> is_write a"
@@ -2984,6 +3567,11 @@ proof -
   show ?thesis using vc_q nl rd by simp
 qed
 
+text \<open>
+  Структурный инвариант сохраняется одним шагом часов и добавлением
+  соответствующего события. Это шаг индукции для \<open>replay_clocks\<close>.
+\<close>
+
 lemma clock_struct_snoc:
   assumes inv: "clock_struct es C"
     and step: "clock_step p a (Suc (length es)) C = (C', vc)"
@@ -2991,6 +3579,11 @@ lemma clock_struct_snoc:
   shows "clock_struct (es @ [e]) C'"
   using clock_inv_struct_snoc[OF inv step e_def]
   unfolding clock_struct_def by blast
+
+text \<open>
+  При происхождении часов и согласованных временах наблюдение \<open>sees\<close>
+  влечёт happens-before. Это семантическое направление без полного инварианта.
+\<close>
 
 lemma sees_imp_hb:
   assumes orig: "clock_origin es"
@@ -3007,6 +3600,15 @@ proof -
     by (rule clock_knows_origin[OF times orig j i _ ge]) simp
   then show ?thesis using ij by simp
 qed
+
+section \<open>Инвариант повтора и характеризация\<close>
+
+text \<open>
+  Успешный повтор списка с последним процессом раскладывается на повтор
+  префикса и последний шаг: есть следующая разрешённая операция, шаг часов
+  даёт конечное состояние, список событий удлиняется одним аннотированным
+  событием, а состояние программы — исполнением этой операции.
+\<close>
 
 lemma replay_append_event:
   assumes rep: "replay P s C d (u @ [p]) = Some (es, s', C')"
@@ -3084,6 +3686,12 @@ proof -
   qed
 qed
 
+text \<open>
+  Успешный повтор с нулевых часов даёт структурный инвариант и происхождение
+  часов. Индукция идёт по последнему событию и опирается на сохранение
+  обоих свойств шагом.
+\<close>
+
 lemma replay_clocks:
   assumes "replay P s clock0 0 w = Some (es, s', C')"
   shows "clock_struct es C' \<and> clock_origin es"
@@ -3119,6 +3727,12 @@ next
   ultimately show ?case by simp
 qed
 
+text \<open>
+  На успешном повторе с нулевых часов наблюдение \<open>sees\<close> влечёт happens-before.
+  Это половина характеризации, доступная уже из структурного инварианта
+  и происхождения.
+\<close>
+
 theorem clocks_see_imp_hb:
   assumes rep: "replay P s clock0 0 w = Some (es, s', C')"
     and sees: "sees es j i"
@@ -3134,6 +3748,7 @@ proof -
   show ?thesis by (rule sees_imp_hb[OF orig times sees])
 qed
 
+text \<open>Та же импликация для формы \<open>replay0\<close>, которая возвращает только события.\<close>
 theorem replay0_see_imp_hb:
   assumes "replay0 P s w = Some es" and "sees es j i"
   shows "hb es i j"
@@ -3152,6 +3767,14 @@ proof -
     by blast
   then show ?thesis using assms(2) by (rule clocks_see_imp_hb)
 qed
+
+subsection \<open>Полный инвариант и совпадение sees с hb\<close>
+
+text \<open>
+  Часы прошлого конфликтующего чтения другого процесса не превосходят часы
+  нового события. Если чтение уже перекрыто записью, работает лёгкий случай.
+  Иначе чтение ещё в эпохе, и запись видит его через часы чтения.
+\<close>
 
 lemma mono_new_cf_read:
   assumes inv: "clock_inv es C"
@@ -3217,6 +3840,11 @@ next
   qed
 qed
 
+text \<open>
+  Если прошлое событие связано с новым напрямую, его часы не превосходят
+  часы нового события. Разбор идёт по программному порядку, записи и чтению.
+\<close>
+
 lemma mono_new_direct:
   assumes inv: "clock_inv es C"
     and step: "clock_step p a (Suc (length es)) C = (C', vc)"
@@ -3239,6 +3867,13 @@ next
     show ?thesis by (rule mono_new_cf_read[OF inv step i False cf rd])
   qed
 qed
+
+text \<open>
+  При полном инварианте happens-before прошлого события к новому влечёт,
+  что новое событие его видит. Прямая связь закрывается сразу. Иначе есть
+  промежуточное событие с прямой связью: новое видит его, а монотонность
+  переносит наблюдение на исходное прошлое событие.
+\<close>
 
 lemma hb_new_imp_sees:
   assumes inv: "clock_inv es C"
@@ -3309,6 +3944,13 @@ proof -
   qed
 qed
 
+text \<open>
+  Если выполнены происхождение, согласованность времён и собственных
+  компонент, и совпадение \<open>sees\<close> с \<open>hb\<close>, то happens-before влечёт порядок
+  часов. Ненулевая компонента раннего события происходит из события,
+  которое позднее видит, поэтому та же компонента не меньше.
+\<close>
+
 lemma mono_from_origin_sees:
   assumes orig: "clock_origin es"
     and times: "\<forall>k < length es. ev_time (es ! k) = Suc k"
@@ -3354,6 +3996,13 @@ proof (unfold vc_le_def, intro allI)
     then show ?thesis using pidm tm by simp
   qed
 qed
+
+text \<open>
+  Полный инвариант и происхождение сохраняются одним шагом. Структура
+  берётся из \<open>clock_struct_snoc\<close>. Для старых пар \<open>sees\<close> и \<open>hb\<close> не меняются.
+  Для пар с новым событием оба направления доказаны отдельно. Монотонность
+  затем следует из происхождения и уже установленного совпадения.
+\<close>
 
 lemma clock_inv_snoc:
   assumes inv: "clock_inv es C"
@@ -3427,6 +4076,11 @@ proof -
     using st' sees_hb' mono' unfolding clock_struct_def clock_inv_def by blast
 qed
 
+text \<open>
+  Успешный повтор с нулевых часов даёт полный инвариант и происхождение.
+  Индукция по последнему событию использует \<open>clock_inv_snoc\<close>.
+\<close>
+
 lemma replay_clock_inv:
   assumes "replay P s clock0 0 w = Some (es, s', C')"
   shows "clock_inv es C' \<and> clock_origin es"
@@ -3464,6 +4118,12 @@ next
   ultimately show ?case by simp
 qed
 
+text \<open>
+  На успешном повторе с нулевых часов для любой пары событий наблюдение
+  по часам совпадает с happens-before. Это основной результат теории:
+  векторные часы решают happens-before.
+\<close>
+
 theorem clocks_characterize_hb:
   assumes rep: "replay P s clock0 0 w = Some (es, s', C')"
     and i: "i < length es" and j: "j < length es" and ij: "i < j"
@@ -3472,6 +4132,11 @@ proof -
   have inv: "clock_inv es C'" using replay_clock_inv[OF rep] by simp
   show ?thesis by (rule clock_inv_sees[OF inv i j ij])
 qed
+
+text \<open>
+  Та же характеризация для формы \<open>replay0\<close>. Ею пользуются определения
+  гонок и последовательностей разворота в теории DPOR.
+\<close>
 
 theorem replay0_clocks_characterize_hb:
   assumes r0: "replay0 P s w = Some es"
@@ -3500,6 +4165,15 @@ text \<open>
   writes \<open>x\<close>.
 \<close>
 
+section \<open>Пример закрытого разрыва часов\<close>
+
+text \<open>
+  Пример из трёх процессов. Процесс 0 пишет переменную 1. Процесс 1
+  читает переменную 1, затем переменную 0. Процесс 2 пишет переменную 0.
+  На исполнении \<open>[0, 1, 1, 2]\<close> первая запись happens-before последней
+  через чтение и программный порядок. Часы должны это увидеть.
+\<close>
+
 definition prog_clock_gap :: program where
   "prog_clock_gap =
      \<lparr> n_procs = 3,
@@ -3511,9 +4185,17 @@ definition prog_clock_gap :: program where
                    else if p = 2 then [WriteConst 0 1]
                    else []) \<rparr>"
 
+text \<open>Повтор примера успешен. Это проверяется вычислением.\<close>
 lemma prog_clock_gap_replay:
   "replay prog_clock_gap initial_state clock0 0 [0, 1, 1, 2] \<noteq> None"
   by eval
+
+text \<open>
+  Успешный повтор примера даёт четыре события с указанными процессами,
+  операциями и временем первой записи. Кроме того, часы последней записи
+  в компоненте процесса 0 не меньше 1: сведения о первой записи дошли
+  через чтение процесса 1.
+\<close>
 
 lemma prog_clock_gap_events:
   obtains es s C where
@@ -3560,6 +4242,13 @@ proof -
   show ?thesis
     by (rule that[OF rep len p0 p1 p2 p3 o0 o1 o2 o3 t0 vc])
 qed
+
+text \<open>
+  На исполнении примера первая запись happens-before последней, и часы
+  это наблюдают. Пример показывает, что хранение полных часов чтения
+  закрывает разрыв, который возник бы, если бы чтения оставляли только
+  отметки времени.
+\<close>
 
 theorem clocks_gap_closed:
   "\<exists>es. replay0 prog_clock_gap initial_state [0, 1, 1, 2] = Some es \<and>

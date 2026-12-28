@@ -13,6 +13,25 @@ text \<open>
   special cases of these statements.
 \<close>
 
+text \<open>
+  Эта теория разбирает две контрольные программы проверщика. Сначала задаются
+  двухпоточный CAS-спинлок и двухпоточная взаимная блокировка. Затем для
+  спинлока строятся сколь угодно длинные незавершённые и завершённые прогоны
+  и инвариант, из которого следует, что в конце счётчик равен двум. Те же
+  утверждения обобщаются на \<open>n\<close> потоков. В конце цикл из \<open>n\<close> мьютексов
+  доходит до тупика при любом \<open>n \<ge> 2\<close>.
+\<close>
+
+section \<open>Контрольные программы и завершённость\<close>
+
+text \<open>
+  \<open>spinlock_body\<close> — код одного потока спинлока. Сначала \<open>Cas 0 0 1 0\<close>
+  пытается записать единицу в ячейку замка, если там ноль, и кладёт успех
+  в регистр 0. \<open>JumpIfZero 0 0\<close> при неудаче возвращает поток к попытке.
+  Затем поток читает счётчик в регистр 1, увеличивает его на единицу и
+  освобождает замок записью нуля. Этот список общий для двух потоков и для
+  обобщения на \<open>n\<close> потоков.
+\<close>
 definition spinlock_body :: "op list" where
   "spinlock_body =
      [Cas 0 0 1 0,
@@ -21,6 +40,12 @@ definition spinlock_body :: "op list" where
       WriteRegAdd 1 1 1,
       WriteConst 0 0]"
 
+text \<open>
+  \<open>prog_spinlock\<close> — программа из двух процессов с тем же телом спинлока,
+  двумя переменными и двумя регистрами, без мьютексов. Переменная 0 служит
+  замком, переменная 1 — общим счётчиком. На этой программе доказываются
+  первые утверждения о неограниченной длине прогонов.
+\<close>
 definition prog_spinlock :: program where
   "prog_spinlock =
      \<lparr> n_procs = 2,
@@ -29,6 +54,11 @@ definition prog_spinlock :: program where
        n_mutexes = 0,
        code = (\<lambda>p. if p < 2 then spinlock_body else []) \<rparr>"
 
+text \<open>
+  \<open>prog_mutex_deadlock\<close> — два процесса и два мьютекса. Процесс 0 захватывает
+  мьютексы 0 и 1, процесс 1 — мьютексы 1 и 0. Если каждый успевает взять
+  свой первый мьютекс, оба ждут чужой и возникает взаимная блокировка.
+\<close>
 definition prog_mutex_deadlock :: program where
   "prog_mutex_deadlock =
      \<lparr> n_procs = 2,
@@ -39,21 +69,46 @@ definition prog_mutex_deadlock :: program where
                    else if p = 1 then [Lock 1, Lock 0, Unlock 0, Unlock 1]
                    else []) \<rparr>"
 
+text \<open>
+  \<open>finished\<close> истинно, когда счётчик команд каждого процесса программы равен
+  длине его кода. Предикат отличает успешное завершение всех потоков от
+  остановки из-за тупика, где процессы ещё не дошли до конца.
+\<close>
 definition finished :: "program \<Rightarrow> state \<Rightarrow> bool" where
   "finished P s \<longleftrightarrow> (\<forall>p < n_procs P. pc_of s p = length (code P p))"
 
+text \<open>
+  Программа \<open>prog_spinlock\<close> корректна: процессов больше нуля, и каждая
+  операция тела укладывается в объявленные переменные и регистры. Это
+  условие входа семантики для контрольного примера.
+\<close>
 lemma prog_spinlock_wf: "program_wf prog_spinlock"
   unfolding program_wf_def prog_spinlock_def spinlock_body_def op_wf_def
   by auto
 
+text \<open>
+  Программа \<open>prog_mutex_deadlock\<close> корректна: оба процесса используют только
+  мьютексы 0 и 1. Лемма подтверждает, что пример взаимной блокировки
+  допустим для модели.
+\<close>
 lemma prog_mutex_deadlock_wf: "program_wf prog_mutex_deadlock"
   unfolding program_wf_def prog_mutex_deadlock_def op_wf_def
   by auto
 
+text \<open>
+  Набор \<open>spinlock_simps\<close> раскрывает программу спинлока, её тело, начальное
+  состояние и определения шага. Им пользуются вычислительные леммы о
+  конкретных прогонах, где нужно упростить \<open>run\<close> и \<open>step\<close>.
+\<close>
 lemmas spinlock_simps =
   prog_spinlock_def spinlock_body_def initial_state_def
   step_def next_op_def op_wf_def
 
+text \<open>
+  Два состояния равны, если совпадают счётчики команд, память, регистры и
+  владельцы мьютексов. Правило нужно, когда после шага состояние задано
+  обновлением полей и его надо отождествить с явно выписанным состоянием.
+\<close>
 lemma state_eqI:
   assumes "pc_of s = pc_of t"
     and "mem_of s = mem_of t"
@@ -62,13 +117,29 @@ lemma state_eqI:
   shows "s = t"
   using assms by (cases s, cases t) simp
 
+section \<open>Двухпоточный спинлок: конкретные прогоны\<close>
+
+text \<open>
+  Прогон \<open>[0, 0]\<close> из начального состояния определён: процесс 0 успешно
+  выполняет CAS и переход в критическую секцию. Существование этого прогона
+  позволяет затем взять его конечное состояние через \<open>the\<close>.
+\<close>
 lemma spinlock_acquire_run:
   "run prog_spinlock initial_state [0, 0] \<noteq> None"
   by (simp add: spinlock_simps)
 
+text \<open>
+  \<open>spin_held\<close> — состояние после того, как процесс 0 захватил замок и вошёл
+  в критическую секцию, а процесс 1 ещё не начинал работу. От этого состояния
+  строится цикл ожидания второго потока.
+\<close>
 definition spin_held :: state where
   "spin_held = the (run prog_spinlock initial_state [0, 0])"
 
+text \<open>
+  Прогон \<open>[0, 0]\<close> заканчивается именно в \<open>spin_held\<close>. Равенство нужно, чтобы
+  дальше рассуждать о шагах из этого состояния, а не о неопределённом \<open>the\<close>.
+\<close>
 lemma spin_held_run:
   "run prog_spinlock initial_state [0, 0] = Some spin_held"
 proof -
@@ -77,6 +148,11 @@ proof -
   then show ?thesis by (simp add: spin_held_def)
 qed
 
+text \<open>
+  В \<open>spin_held\<close> процесс 0 стоит на чтении счётчика, процесс 1 ещё на CAS,
+  замок занят, счётчик нулевой, регистр успеха процесса 0 равен единице.
+  Эти поля нужны, чтобы вычислить неудачный CAS и возврат процесса 1.
+\<close>
 lemma spin_held_fields:
   "pc_of spin_held 0 = 2 \<and>
    pc_of spin_held 1 = 0 \<and>
@@ -88,26 +164,53 @@ lemma spin_held_fields:
    owner_of spin_held = owner_of initial_state"
   by (simp add: spin_held_def spinlock_simps)
 
+text \<open>
+  Короткий прогон, в котором сначала полностью отрабатывает процесс 0, затем
+  процесс 1, определён. Он даёт конкретный завершённый пример без ожидания.
+\<close>
 lemma spinlock_terminating_run:
   "run prog_spinlock initial_state [0, 0, 0, 0, 0, 1, 1, 1, 1, 1] \<noteq> None"
   by (simp add: spinlock_simps)
 
+text \<open>
+  В конце короткого завершённого прогона счётчик равен двум: каждый поток
+  увеличил его один раз. Это частный случай общего утверждения о счётчике.
+\<close>
 lemma spinlock_terminating_counter:
   "mem_of (the (run prog_spinlock initial_state [0, 0, 0, 0, 0, 1, 1, 1, 1, 1])) 1 = 2"
   by (simp add: spinlock_simps)
 
+text \<open>
+  Короткий прогон завершает оба процесса. Вместе с длиной более длинных
+  прогонов это показывает, что завершение возможно и после произвольного
+  ожидания.
+\<close>
 lemma spinlock_terminating_finished:
   "finished prog_spinlock
      (the (run prog_spinlock initial_state [0, 0, 0, 0, 0, 1, 1, 1, 1, 1]))"
   by (auto simp: finished_def spinlock_simps)
 
+text \<open>
+  \<open>spin_wait n\<close> — последовательность из \<open>n\<close> пар шагов процесса 1. Каждая пара
+  — неудачный CAS и возврат к началу цикла ожидания, пока замок держит
+  процесс 0.
+\<close>
 fun spin_wait :: "nat \<Rightarrow> pid list" where
   "spin_wait 0 = []"
 | "spin_wait (Suc n) = spin_wait n @ [1, 1]"
 
+text \<open>
+  Длина \<open>spin_wait n\<close> равна \<open>2 * n\<close>. Оценка нужна, чтобы построить прогон
+  длиннее любой заданной границы.
+\<close>
 lemma spin_wait_length: "length (spin_wait n) = 2 * n"
   by (induct n) simp_all
 
+text \<open>
+  Из \<open>spin_held\<close> шаг процесса 1 — неудачный CAS: замок уже равен единице,
+  поэтому память не меняется, счётчик команд процесса 1 становится 1, а
+  регистр успеха обнуляется. Это первый шаг одного оборота ожидания.
+\<close>
 lemma spin_held_fail_cas:
   "step prog_spinlock 1 spin_held =
      Some (spin_held \<lparr> pc_of := (pc_of spin_held)(1 := 1),
@@ -120,6 +223,11 @@ proof -
     by (simp add: prog_spinlock_def spinlock_body_def step_def next_op_def op_wf_def)
 qed
 
+text \<open>
+  После неудачного CAS процесс 1 выполняет \<open>JumpIfZero\<close> и возвращается в
+  \<open>spin_held\<close>: регистр успеха равен нулю, поэтому счётчик команд снова 0,
+  а остальные поля совпадают с состоянием удержания замка.
+\<close>
 lemma spin_held_jump_back:
   "step prog_spinlock 1
       (spin_held \<lparr> pc_of := (pc_of spin_held)(1 := 1),
@@ -170,10 +278,20 @@ proof -
   show ?thesis using jumped restored by simp
 qed
 
+text \<open>
+  Два шага процесса 1 из \<open>spin_held\<close> возвращают то же состояние. Это один
+  полный оборот цикла ожидания, из которого собирается сколь угодно длинный
+  незавершённый прогон.
+\<close>
 lemma spinlock_spin_returns:
   "run prog_spinlock spin_held [1, 1] = Some spin_held"
   using spin_held_fail_cas spin_held_jump_back by simp
 
+text \<open>
+  После захвата замка процессом 0 любое число оборотов ожидания процесса 1
+  оставляет систему в \<open>spin_held\<close>. Индукция по числу оборотов опирается на
+  возврат \<open>[1, 1]\<close>.
+\<close>
 lemma spinlock_spin_run:
   "run prog_spinlock initial_state ([0, 0] @ spin_wait n) = Some spin_held"
 proof (induct n)
@@ -191,6 +309,10 @@ next
   then show ?case using Suc.hyps spinlock_spin_returns by simp
 qed
 
+text \<open>
+  Состояние \<open>spin_held\<close> не завершено: процесс 0 ещё не дошёл до конца кода.
+  Поэтому длинный прогон ожидания остаётся незавершённым.
+\<close>
 lemma spinlock_spin_not_finished:
   "\<not> finished prog_spinlock spin_held"
 proof -
@@ -207,6 +329,11 @@ proof -
   qed
 qed
 
+text \<open>
+  Для любой границы \<open>n\<close> есть незавершённый прогон длиннее \<open>n\<close>: процесс 0
+  держит замок, а процесс 1 крутится в цикле ожидания. Значит, ограничение
+  длины само по себе не исчерпывает незавершённые исполнения спинлока.
+\<close>
 theorem spinlock_unfinished_runs_unbounded:
   "\<exists>w s. run prog_spinlock initial_state w = Some s \<and>
       length w > n \<and> \<not> finished prog_spinlock s"
@@ -220,14 +347,28 @@ proof -
   ultimately show ?thesis by blast
 qed
 
+text \<open>
+  \<open>spinlock_long_finish n\<close> сначала даёт процессу 0 захватить замок, затем
+  крутит процесс 1 \<open>n\<close> оборотов и после этого доводит оба потока до конца.
+  Так получается завершённый прогон произвольной длины.
+\<close>
 definition spinlock_long_finish :: "nat \<Rightarrow> pid list" where
   "spinlock_long_finish n =
      [0, 0] @ spin_wait n @ [0, 0, 0, 1, 1, 1, 1, 1]"
 
+text \<open>
+  Длина \<open>spinlock_long_finish n\<close> равна \<open>10 + 2 * n\<close>. Оценка позволяет выбрать
+  число оборотов так, чтобы прогон стал длиннее заданной границы.
+\<close>
 lemma spinlock_long_finish_length:
   "length (spinlock_long_finish n) = 10 + 2 * n"
   by (simp add: spinlock_long_finish_def spin_wait_length)
 
+text \<open>
+  Если продолжить \<open>spin_held\<close> хвостом завершения, получится то же состояние,
+  что и у короткого прогона без ожидания. Ожидание не меняет итог, потому
+  что цикл возвращает систему в \<open>spin_held\<close>.
+\<close>
 lemma spinlock_finish_from_held:
   "run prog_spinlock spin_held [0, 0, 0, 1, 1, 1, 1, 1] =
      run prog_spinlock initial_state [0, 0, 0, 0, 0, 1, 1, 1, 1, 1]"
@@ -242,6 +383,11 @@ proof -
   then show ?thesis using held by simp
 qed
 
+text \<open>
+  Длинный завершающий прогон даёт то же конечное состояние, что и короткий
+  прогон без ожидания. Поэтому свойства короткого прогона переносятся на
+  прогоны произвольной длины.
+\<close>
 lemma spinlock_long_finish_run:
   "run prog_spinlock initial_state (spinlock_long_finish n) =
      run prog_spinlock initial_state [0, 0, 0, 0, 0, 1, 1, 1, 1, 1]"
@@ -259,6 +405,11 @@ proof -
   then show ?thesis using spin spinlock_finish_from_held by simp
 qed
 
+text \<open>
+  Для любой границы \<open>n\<close> есть завершённый прогон длиннее \<open>n\<close>, и в его конце
+  счётчик равен двум. Ожидание второго потока удлиняет исполнение, но не
+  мешает обоим потокам закончить работу.
+\<close>
 theorem spinlock_finished_runs_unbounded:
   "\<exists>w s. run prog_spinlock initial_state w = Some s \<and>
       finished prog_spinlock s \<and> length w > n \<and> mem_of s 1 = 2"
@@ -280,18 +431,40 @@ proof -
   show ?thesis using run fin len mem by blast
 qed
 
+text \<open>
+  Для любой границы \<open>max_steps\<close> существует завершённый прогон спинлока
+  длиннее этой границы. Здесь \<open>max_steps\<close> — произвольное натуральное число,
+  а не отдельная константа теории. Утверждение показывает, что фиксированный
+  предел шагов проверщика пропускает некоторые завершённые исполнения.
+\<close>
 theorem max_steps_misses_spinlock_finish:
   "\<exists>w s. run prog_spinlock initial_state w = Some s \<and>
       finished prog_spinlock s \<and> length w > max_steps"
   using spinlock_finished_runs_unbounded[where n = max_steps] by blast
 
+section \<open>Двухпоточная взаимная блокировка\<close>
+
+text \<open>
+  Набор \<open>deadlock_simps\<close> раскрывает программу взаимной блокировки и определения
+  шага. Им пользуются вычислительные леммы о прогоне \<open>[0, 1]\<close>.
+\<close>
 lemmas deadlock_simps =
   prog_mutex_deadlock_def initial_state_def step_def next_op_def op_wf_def
 
+text \<open>
+  Прогон \<open>[0, 1]\<close> определён: каждый процесс успевает захватить свой первый
+  мьютекс. После этого оба ждут второй мьютекс, уже занятый другим процессом.
+\<close>
 lemma mutex_deadlock_run:
   "run prog_mutex_deadlock initial_state [0, 1] \<noteq> None"
   by (simp add: deadlock_simps)
 
+text \<open>
+  После прогона \<open>[0, 1]\<close> ни один из двух процессов не разрешён, и состояние
+  не завершено. Это явный тупик двухпоточной программы: поиск, который
+  останавливается только на завершённых состояниях, должен учитывать такие
+  остановки отдельно.
+\<close>
 theorem mutex_deadlock_reached:
   "\<exists>s. run prog_mutex_deadlock initial_state [0, 1] = Some s \<and>
       \<not> enabled prog_mutex_deadlock 0 s \<and>
@@ -314,14 +487,37 @@ proof -
   show ?thesis using run en0 en1 fin by blast
 qed
 
+section \<open>Инвариант двухпоточного спинлока\<close>
+
+text \<open>
+  \<open>spin_holder s p\<close> означает, что процесс \<open>p\<close> уже владеет замком: он либо
+  прошёл успешный CAS и ещё не освободил замок, либо стоит в критической
+  секции. Условие на счётчик команд 1 и регистр 0 отделяет успешный CAS от
+  неудачного, после которого процесс только ждёт.
+\<close>
 definition spin_holder :: "state \<Rightarrow> pid \<Rightarrow> bool" where
   "spin_holder s p \<longleftrightarrow>
      pc_of s p = 2 \<or> pc_of s p = 3 \<or> pc_of s p = 4 \<or>
      (pc_of s p = 1 \<and> reg_of s p 0 = 1)"
 
+text \<open>
+  \<open>spin_counted s p\<close> означает, что процесс \<open>p\<close> уже увеличил общий счётчик:
+  он стоит на освобождении замка или уже закончил работу. По этому признаку
+  инвариант считает значение счётчика.
+\<close>
 definition spin_counted :: "state \<Rightarrow> pid \<Rightarrow> bool" where
   "spin_counted s p \<longleftrightarrow> pc_of s p = 4 \<or> pc_of s p = 5"
 
+text \<open>
+  \<open>spin_inv\<close> — инвариант двухпоточного спинлока. Счётчики команд двух
+  процессов не выходят за длину тела, остальные процессы стоят в нуле.
+  Замок равен нулю или единице и занят тогда и только тогда, когда есть
+  ровно один владелец. Владелец хранит в регистре 0 единицу. Счётчик равен
+  числу процессов, которые уже выполнили увеличение. Регистр 1 владельца
+  согласован со счётчиком на шагах чтения и записи. Инвариант нужен, чтобы
+  из завершённости вывести значение счётчика для любого прогона, а не только
+  для явно построенных последовательностей.
+\<close>
 definition spin_inv :: "state \<Rightarrow> bool" where
   "spin_inv s \<longleftrightarrow>
      pc_of s 0 \<le> 5 \<and> pc_of s 1 \<le> 5 \<and>
@@ -337,19 +533,38 @@ definition spin_inv :: "state \<Rightarrow> bool" where
      (\<forall>p<2. pc_of s p = 3 \<longrightarrow> reg_of s p 1 = mem_of s 1) \<and>
      (\<forall>p<2. pc_of s p = 4 \<longrightarrow> reg_of s p 1 + 1 = mem_of s 1)"
 
+text \<open>
+  Начальное состояние удовлетворяет \<open>spin_inv\<close>: все счётчики команд нулевые,
+  замок свободен, счётчик нулевой, владельцев нет. Это база сохранения
+  инварианта вдоль прогона.
+\<close>
 lemma spin_inv_initial: "spin_inv initial_state"
   by (simp add: spin_inv_def spin_holder_def spin_counted_def initial_state_def)
 
+text \<open>
+  Если шаг программы \<open>prog_spinlock\<close> определён, то номер процесса меньше двух.
+  Лемма отсекает процессы с пустым кодом при разборе сохранения инварианта.
+\<close>
 lemma spinlock_step_pid:
   assumes "step prog_spinlock p s = Some s'"
   shows "p < 2"
   using assms by (auto simp: step_some_iff next_op_some_iff prog_spinlock_def)
 
+text \<open>
+  Пока процесс спинлока не закончил тело, его следующая операция — элемент
+  \<open>spinlock_body\<close> с номером текущего счётчика команд. Лемма позволяет разбирать
+  шаг по позиции в теле.
+\<close>
 lemma spinlock_next_body:
   assumes "p < 2" and "pc_of s p < 5"
   shows "next_op prog_spinlock p s = Some (spinlock_body ! pc_of s p)"
   using assms by (simp add: next_op_def prog_spinlock_def spinlock_body_def)
 
+text \<open>
+  Правило введения \<open>spin_inv\<close>: если выполнены все пункты инварианта, то
+  состояние ему удовлетворяет. Им пользуются все ветви доказательства
+  сохранения, чтобы не раскрывать определение заново.
+\<close>
 lemma spin_invI:
   assumes "pc_of s 0 \<le> 5" and "pc_of s 1 \<le> 5"
     and "\<forall>p. 2 \<le> p \<longrightarrow> pc_of s p = 0"
@@ -366,16 +581,30 @@ lemma spin_invI:
   shows "spin_inv s"
   using assms by (simp add: spin_inv_def)
 
+text \<open>
+  Признак владельца зависит только от счётчика команд и регистра 0 данного
+  процесса. Если шаг другого процесса эти поля не меняет, владение сохраняется.
+\<close>
 lemma spin_holder_other:
   assumes pc: "pc_of t q = pc_of s q" and reg: "reg_of t q = reg_of s q"
   shows "spin_holder t q = spin_holder s q"
   using assms by (simp add: spin_holder_def)
 
+text \<open>
+  Признак уже увеличенного счётчика зависит только от счётчика команд
+  процесса. Если чужой шаг этот счётчик не меняет, признак сохраняется.
+\<close>
 lemma spin_counted_other:
   assumes "pc_of t q = pc_of s q"
   shows "spin_counted t q = spin_counted s q"
   using assms by (simp add: spin_counted_def)
 
+text \<open>
+  Один шаг двухпоточного спинлока сохраняет \<open>spin_inv\<close>. Доказательство
+  разбирает позицию процесса в теле: успешный и неудачный CAS, возврат или
+  вход в критическую секцию, чтение счётчика, увеличение счётчика и
+  освобождение замка. Это главный шаг индукции по прогону.
+\<close>
 lemma spin_inv_step:
   assumes inv: "spin_inv s" and step: "step prog_spinlock p s = Some s'"
   shows "spin_inv s'"
@@ -1147,6 +1376,10 @@ proof -
   qed
 qed
 
+text \<open>
+  Любой определённый прогон двухпоточного спинлока сохраняет \<open>spin_inv\<close>.
+  Индукция по последовательности шагов опирается на сохранение одним шагом.
+\<close>
 lemma spin_inv_run:
   assumes "run prog_spinlock s w = Some s'" and "spin_inv s"
   shows "spin_inv s'"
@@ -1163,6 +1396,13 @@ next
   then show ?case by (rule Cons.hyps[OF rest])
 qed
 
+text \<open>
+  В любом завершённом прогоне двухпоточного спинлока счётчик равен двум.
+  Завершённость означает, что оба процесса стоят в конце тела, поэтому оба
+  уже увеличили счётчик, а инвариант связывает счётчик с числом таких
+  процессов. Утверждение верно для произвольного чередования, не только для
+  построенных примеров.
+\<close>
 theorem spinlock_finished_counter:
   assumes run: "run prog_spinlock initial_state w = Some s"
     and fin: "finished prog_spinlock s"
@@ -1176,6 +1416,13 @@ proof -
   then show ?thesis using inv by (simp add: spin_inv_def)
 qed
 
+section \<open>Спинлок из \<open>n\<close> потоков: инвариант и счётчик\<close>
+
+text \<open>
+  \<open>prog_spinlock_n n\<close> — программа из \<open>n\<close> процессов с тем же телом спинлока.
+  Двухпоточная программа получается при \<open>n = 2\<close>. Обобщение нужно, чтобы
+  утверждения о счётчике и длине прогонов не зависели от числа потоков.
+\<close>
 definition prog_spinlock_n :: "nat \<Rightarrow> program" where
   "prog_spinlock_n n =
      \<lparr> n_procs = n,
@@ -1184,9 +1431,17 @@ definition prog_spinlock_n :: "nat \<Rightarrow> program" where
        n_mutexes = 0,
        code = (\<lambda>p. if p < n then spinlock_body else []) \<rparr>"
 
+text \<open>
+  Двухпоточный спинлок совпадает с \<open>prog_spinlock_n 2\<close>. Равенство позволяет
+  переносить общие теоремы на исходный пример.
+\<close>
 lemma prog_spinlock_n_eq: "prog_spinlock = prog_spinlock_n 2"
   by (simp add: prog_spinlock_def prog_spinlock_n_def)
 
+text \<open>
+  При положительном \<open>n\<close> программа \<open>prog_spinlock_n n\<close> корректна. Условие
+  \<open>0 < n\<close> нужно, потому что \<open>program_wf\<close> требует хотя бы один процесс.
+\<close>
 lemma prog_spinlock_n_wf:
   assumes "0 < n"
   shows "program_wf (prog_spinlock_n n)"
@@ -1194,12 +1449,29 @@ lemma prog_spinlock_n_wf:
   unfolding program_wf_def prog_spinlock_n_def spinlock_body_def op_wf_def
   by auto
 
+text \<open>
+  \<open>spin_counted_set n s\<close> — множество процессов с номерами меньше \<open>n\<close>, которые
+  уже увеличили счётчик. Мощность этого множества в инварианте равна значению
+  счётчика.
+\<close>
 definition spin_counted_set :: "nat \<Rightarrow> state \<Rightarrow> pid set" where
   "spin_counted_set n s = {p. p < n \<and> spin_counted s p}"
 
+text \<open>
+  Множество \<open>spin_counted_set n s\<close> конечно, потому что содержится в
+  \<open>{..<n}\<close>. Конечность нужна, чтобы говорить о мощности и о её увеличении
+  на единицу после шага записи счётчика.
+\<close>
 lemma spin_counted_set_finite: "finite (spin_counted_set n s)"
   by (rule finite_subset[where B = "{..<n}"]) (auto simp: spin_counted_set_def)
 
+text \<open>
+  \<open>spin_inv_n n\<close> обобщает двухпоточный инвариант. Счётчики команд процессов
+  программы не выходят за длину тела. Замок занят тогда и только тогда, когда
+  есть владелец, и владелец не больше одного. Счётчик равен числу процессов,
+  которые уже выполнили увеличение. Регистры владельца согласованы с замком
+  и счётчиком так же, как в двухпоточном случае.
+\<close>
 definition spin_inv_n :: "nat \<Rightarrow> state \<Rightarrow> bool" where
   "spin_inv_n n s \<longleftrightarrow>
      (\<forall>p < n. pc_of s p \<le> 5) \<and>
@@ -1214,10 +1486,18 @@ definition spin_inv_n :: "nat \<Rightarrow> state \<Rightarrow> bool" where
      (\<forall>p < n. pc_of s p = 3 \<longrightarrow> reg_of s p 1 = mem_of s 1) \<and>
      (\<forall>p < n. pc_of s p = 4 \<longrightarrow> reg_of s p 1 + 1 = mem_of s 1)"
 
+text \<open>
+  Начальное состояние удовлетворяет \<open>spin_inv_n n\<close> при любом \<open>n\<close>: никто ещё
+  не владеет замком и никто не увеличил счётчик.
+\<close>
 lemma spin_inv_n_initial: "spin_inv_n n initial_state"
   by (simp add: spin_inv_n_def spin_holder_def spin_counted_def
         spin_counted_set_def initial_state_def)
 
+text \<open>
+  Правило введения \<open>spin_inv_n\<close>: из всех пунктов инварианта следует сам
+  инвариант. Им пользуются ветви доказательства сохранения шага.
+\<close>
 lemma spin_inv_nI:
   assumes "\<forall>p < n. pc_of s p \<le> 5"
     and "\<forall>p. n \<le> p \<longrightarrow> pc_of s p = 0"
@@ -1233,33 +1513,69 @@ lemma spin_inv_nI:
   shows "spin_inv_n n s"
   using assms by (simp add: spin_inv_n_def)
 
+text \<open>
+  Определённый шаг \<open>prog_spinlock_n n\<close> может сделать только процесс с номером
+  меньше \<open>n\<close>. Лемма отсекает процессы вне программы.
+\<close>
 lemma spinlock_n_step_pid:
   assumes "step (prog_spinlock_n n) p s = Some s'"
   shows "p < n"
   using assms by (auto simp: step_some_iff next_op_some_iff prog_spinlock_n_def)
 
+text \<open>
+  Пока процесс \<open>prog_spinlock_n n\<close> не закончил тело, следующая операция —
+  соответствующий элемент \<open>spinlock_body\<close>.
+\<close>
 lemma spinlock_n_next_body:
   assumes "p < n" and "pc_of s p < 5"
   shows "next_op (prog_spinlock_n n) p s = Some (spinlock_body ! pc_of s p)"
   using assms by (simp add: next_op_def prog_spinlock_n_def spinlock_body_def)
 
+text \<open>
+  Следующие четыре леммы — технические следствия определения \<open>spin_holder\<close>.
+  Они нужны при разборе шагов увеличения счётчика и освобождения замка, где
+  владение читается прямо из счётчика команд.
+\<close>
+
+text \<open>
+  Процесс на позиции 3 тела уже владеет замком.
+\<close>
 lemma spin_holder_of_pc3: "pc_of s p = 3 \<Longrightarrow> spin_holder s p"
   by (simp add: spin_holder_def)
 
+text \<open>
+  Процесс на позиции 4 тела уже владеет замком.
+\<close>
 lemma spin_holder_of_pc4: "pc_of s p = 4 \<Longrightarrow> spin_holder s p"
   by (simp add: spin_holder_def)
 
+text \<open>
+  Процесс на позиции 0 ещё не владеет замком: он только собирается выполнить CAS.
+\<close>
 lemma spin_not_holder_pc0: "pc_of s p = 0 \<Longrightarrow> \<not> spin_holder s p"
   by (simp add: spin_holder_def)
 
+text \<open>
+  Процесс на позиции 5 уже освободил замок и больше не является владельцем.
+\<close>
 lemma spin_not_holder_pc5: "pc_of s p = 5 \<Longrightarrow> \<not> spin_holder s p"
   by (simp add: spin_holder_def)
 
+text \<open>
+  Если шаг процесса \<open>p\<close> не меняет счётчики команд остальных процессов, то
+  множество уже посчитавших процессов вне \<open>p\<close> сохраняется. Лемма отделяет
+  изменение счётчика текущим процессом от вклада остальных.
+\<close>
 lemma spin_counted_set_other:
   assumes pc: "\<forall>q. q \<noteq> p \<longrightarrow> pc_of s' q = pc_of s q"
   shows "spin_counted_set n s' - {p} = spin_counted_set n s - {p}"
   using pc by (auto simp: spin_counted_set_def spin_counted_def)
 
+text \<open>
+  Один шаг \<open>prog_spinlock_n n\<close> сохраняет \<open>spin_inv_n n\<close>. Разбор тот же, что
+  у двухпоточного инварианта, но владение и счётчик формулируются через
+  существование единственного владельца и мощность \<open>spin_counted_set\<close>.
+\<close>
 lemma spin_inv_n_step:
   assumes inv: "spin_inv_n n s" and step: "step (prog_spinlock_n n) p s = Some s'"
   shows "spin_inv_n n s'"
@@ -2047,6 +2363,9 @@ proof -
   qed
 qed
 
+text \<open>
+  Любой определённый прогон \<open>prog_spinlock_n n\<close> сохраняет \<open>spin_inv_n n\<close>.
+\<close>
 lemma spin_inv_n_run:
   assumes "run (prog_spinlock_n n) s w = Some s'" and "spin_inv_n n s"
   shows "spin_inv_n n s'"
@@ -2063,6 +2382,12 @@ next
   then show ?case by (rule Cons.hyps[OF rest])
 qed
 
+text \<open>
+  В любом завершённом прогоне \<open>n\<close> потоков спинлока счётчик равен \<open>n\<close>.
+  Завершённость означает, что каждый процесс программы дошёл до конца тела
+  и потому уже увеличил счётчик, а инвариант отождествляет счётчик с числом
+  таких процессов.
+\<close>
 theorem spinlock_n_finished_counter:
   assumes run: "run (prog_spinlock_n n) initial_state w = Some s"
     and fin: "finished (prog_spinlock_n n) s"
@@ -2091,6 +2416,11 @@ proof -
   then show ?thesis using counted by simp
 qed
 
+text \<open>
+  Следствие для двух потоков: завершённый прогон \<open>prog_spinlock\<close> оставляет
+  счётчик равным двум. Это то же утверждение, что \<open>spinlock_finished_counter\<close>,
+  полученное из общего случая при \<open>n = 2\<close>.
+\<close>
 corollary spinlock_finished_counter_n:
   assumes run: "run prog_spinlock initial_state w = Some s"
     and fin: "finished prog_spinlock s"
@@ -2101,18 +2431,36 @@ proof -
   then show ?thesis by simp
 qed
 
+section \<open>Спинлок из \<open>n\<close> потоков: неограниченные прогоны\<close>
+
+text \<open>
+  Набор \<open>spinlock_n_simps\<close> раскрывает программу из \<open>n\<close> потоков и определения
+  шага. Им пользуются вычислительные леммы о конкретных прогонах.
+\<close>
 lemmas spinlock_n_simps =
   prog_spinlock_n_def spinlock_body_def initial_state_def
   step_def next_op_def op_wf_def enabled_def
 
+text \<open>
+  Код процесса с номером меньше \<open>n\<close> совпадает с \<open>spinlock_body\<close>.
+\<close>
 lemma spinlock_n_code:
   assumes "p < n"
   shows "code (prog_spinlock_n n) p = spinlock_body"
   using assms by (simp add: prog_spinlock_n_def)
 
+text \<open>
+  Тело спинлока состоит из пяти операций. Длина нужна, чтобы сравнивать
+  счётчик команд с концом кода.
+\<close>
 lemma spinlock_n_body_len: "length spinlock_body = 5"
   by (simp add: spinlock_body_def)
 
+text \<open>
+  Если процесс ещё внутри тела и его текущая операция разрешена, шаг равен
+  исполнению этой операции. Лемма сводит конкретные шаги построенных прогонов
+  к \<open>exec_op\<close>.
+\<close>
 lemma spinlock_n_step_body:
   assumes pn: "p < n" and pc: "pc_of s p < 5"
     and en: "enabled_op (prog_spinlock_n n) p (spinlock_body ! pc_of s p) s"
@@ -2120,6 +2468,13 @@ lemma spinlock_n_step_body:
      Some (exec_op p (spinlock_body ! pc_of s p) s)"
   using pn pc en by (simp add: step_def next_op_def prog_spinlock_n_def spinlock_body_def)
 
+text \<open>
+  \<open>spin_n_held n\<close> — состояние, в котором процесс 0 уже захватил замок и стоит
+  в начале критической секции, а остальные процессы ещё не начинали работу.
+  Параметр \<open>n\<close> в самом состоянии не используется: поля зависят только от
+  начального состояния. Он сохранён, чтобы имя согласовывалось с программой
+  из \<open>n\<close> потоков.
+\<close>
 definition spin_n_held :: "nat \<Rightarrow> state" where
   "spin_n_held n =
      initial_state
@@ -2127,6 +2482,10 @@ definition spin_n_held :: "nat \<Rightarrow> state" where
          mem_of := (\<lambda>x. if x = 0 then 1 else 0),
          reg_of := (\<lambda>p r. if p = 0 \<and> r = 0 then 1 else 0) \<rparr>"
 
+text \<open>
+  При \<open>n \<ge> 2\<close> прогон \<open>[0, 0]\<close> переводит начальное состояние в \<open>spin_n_held n\<close>:
+  процесс 0 успешно выполняет CAS и входит в критическую секцию.
+\<close>
 lemma spinlock_n_acquire_run:
   assumes n2: "2 \<le> n"
   shows "run (prog_spinlock_n n) initial_state [0, 0] = Some (spin_n_held n)"
@@ -2155,6 +2514,10 @@ proof -
   show ?thesis using cas jmp held by simp
 qed
 
+text \<open>
+  Поля \<open>spin_n_held n\<close>: процесс 0 стоит на позиции 2, остальные на нуле,
+  замок занят, счётчик нулевой, регистр успеха процесса 0 равен единице.
+\<close>
 lemma spinlock_n_held_fields:
   "pc_of (spin_n_held n) 0 = 2 \<and>
    (\<forall>p. p \<noteq> 0 \<longrightarrow> pc_of (spin_n_held n) p = 0) \<and>
@@ -2164,6 +2527,10 @@ lemma spinlock_n_held_fields:
    (\<forall>p r. p \<noteq> 0 \<or> r \<noteq> 0 \<longrightarrow> reg_of (spin_n_held n) p r = 0)"
   by (simp add: spin_n_held_def initial_state_def)
 
+text \<open>
+  Из \<open>spin_n_held n\<close> процесс 1 может выполнить CAS. Операция неудачна, потому
+  что замок уже занят, но сам шаг определён.
+\<close>
 lemma spinlock_n_spin_cas:
   assumes n2: "2 \<le> n"
   shows "step (prog_spinlock_n n) 1 (spin_n_held n) =
@@ -2175,6 +2542,10 @@ proof -
   show ?thesis using p1 pc by (simp add: spinlock_n_simps spin_n_held_def)
 qed
 
+text \<open>
+  После неудачного CAS процесс 1 выполняет переход по нулю и возвращает
+  систему в \<open>spin_n_held n\<close>. Это второй шаг одного оборота ожидания.
+\<close>
 lemma spinlock_n_spin_jump:
   assumes n2: "2 \<le> n"
   shows "step (prog_spinlock_n n) 1
@@ -2218,18 +2589,34 @@ proof -
   show ?thesis using jmp jumped_back by simp
 qed
 
+text \<open>
+  Два шага процесса 1 из \<open>spin_n_held n\<close> возвращают то же состояние.
+\<close>
 lemma spinlock_n_spin_returns:
   assumes n2: "2 \<le> n"
   shows "run (prog_spinlock_n n) (spin_n_held n) [1, 1] = Some (spin_n_held n)"
   using spinlock_n_spin_cas[OF n2] spinlock_n_spin_jump[OF n2] by simp
 
+text \<open>
+  \<open>spin_wait_n n\<close> — \<open>n\<close> оборотов ожидания процесса 1, как \<open>spin_wait\<close> в
+  двухпоточном случае. Отдельное имя нужно, чтобы не смешивать параметр
+  числа оборотов с числом потоков.
+\<close>
 fun spin_wait_n :: "nat \<Rightarrow> pid list" where
   "spin_wait_n 0 = []"
 | "spin_wait_n (Suc n) = spin_wait_n n @ [1, 1]"
 
+text \<open>
+  Длина \<open>spin_wait_n n\<close> равна \<open>2 * n\<close>.
+\<close>
 lemma spin_wait_n_length: "length (spin_wait_n n) = 2 * n"
   by (induct n) simp_all
 
+text \<open>
+  После захвата замка процессом 0 любое число оборотов ожидания процесса 1
+  оставляет систему в \<open>spin_n_held n\<close>. Остальные процессы в этом прогоне
+  не участвуют.
+\<close>
 lemma spinlock_n_spin_run:
   assumes n2: "2 \<le> n"
   shows "run (prog_spinlock_n n) initial_state ([0, 0] @ spin_wait_n k) =
@@ -2252,6 +2639,9 @@ next
   then show ?case using acq spinlock_n_spin_returns[OF n2] by simp
 qed
 
+text \<open>
+  Состояние \<open>spin_n_held n\<close> не завершено: процесс 0 ещё не дошёл до конца тела.
+\<close>
 lemma spinlock_n_held_not_finished:
   assumes n2: "2 \<le> n"
   shows "\<not> finished (prog_spinlock_n n) (spin_n_held n)"
@@ -2267,6 +2657,10 @@ proof
   ultimately show False using fin by (auto simp: finished_def)
 qed
 
+text \<open>
+  При \<open>n \<ge> 2\<close> для любой границы \<open>k\<close> есть незавершённый прогон длиннее \<open>k\<close>:
+  процесс 0 держит замок, процесс 1 крутится в ожидании.
+\<close>
 theorem spinlock_n_unfinished_runs_unbounded:
   assumes n2: "2 \<le> n"
   shows "\<exists>w s. run (prog_spinlock_n n) initial_state w = Some s \<and>
@@ -2281,29 +2675,59 @@ proof -
   ultimately show ?thesis by blast
 qed
 
+text \<open>
+  \<open>spin_n_thread p\<close> — пять шагов процесса \<open>p\<close>: полное исполнение тела спинлока
+  без ожидания, когда замок свободен.
+\<close>
 definition spin_n_thread :: "pid \<Rightarrow> pid list" where
   "spin_n_thread p = [p, p, p, p, p]"
 
+text \<open>
+  \<open>spin_n_finish_tail n k\<close> последовательно запускает полное тело процессов
+  с номерами от \<open>k\<close> до \<open>n - 1\<close>. Так оставшиеся потоки завершают работу после
+  того, как предыдущие уже увеличили счётчик и освободили замок.
+\<close>
 definition spin_n_finish_tail :: "nat \<Rightarrow> nat \<Rightarrow> pid list" where
   "spin_n_finish_tail n k = concat (map spin_n_thread [k..<n])"
 
+text \<open>
+  Если \<open>k\<close> уже не меньше \<open>n\<close>, хвост завершения пуст: запускать больше некого.
+\<close>
 lemma spin_n_finish_tail_done:
   assumes "n \<le> k"
   shows "spin_n_finish_tail n k = []"
   using assms by (simp add: spin_n_finish_tail_def)
 
+text \<open>
+  При \<open>k < n\<close> хвост начинается с полного тела процесса \<open>k\<close> и продолжается
+  хвостом со следующего номера. Равенство нужно для индукции по оставшимся
+  процессам.
+\<close>
 lemma spin_n_finish_tail_step:
   assumes "k < n"
   shows "spin_n_finish_tail n k = spin_n_thread k @ spin_n_finish_tail n (Suc k)"
   using assms by (simp add: spin_n_finish_tail_def upt_conv_Cons)
 
+text \<open>
+  \<open>spin_n_short_finish n\<close> доводит процесс 0 из критической секции до конца
+  тремя шагами, затем последовательно завершает процессы 1, ..., \<open>n - 1\<close>.
+  Это завершение без дополнительного ожидания.
+\<close>
 definition spin_n_short_finish :: "nat \<Rightarrow> pid list" where
   "spin_n_short_finish n = [0, 0, 0] @ spin_n_finish_tail n 1"
 
+text \<open>
+  \<open>spin_n_long_finish n m\<close> сначала даёт процессу 0 захватить замок, затем
+  крутит процесс 1 \<open>m\<close> оборотов и после этого выполняет короткое завершение.
+  Так получается завершённый прогон произвольной длины.
+\<close>
 definition spin_n_long_finish :: "nat \<Rightarrow> nat \<Rightarrow> pid list" where
   "spin_n_long_finish n m =
      [0, 0] @ spin_wait_n m @ spin_n_short_finish n"
 
+text \<open>
+  Длина хвоста завершения равна пяти шагам на каждый оставшийся процесс.
+\<close>
 lemma spin_n_finish_tail_length:
   "length (spin_n_finish_tail n k) = 5 * (n - k)"
 proof (induct "n - k" arbitrary: k)
@@ -2322,6 +2746,13 @@ next
   ultimately show ?case using Suc.hyps by simp
 qed
 
+text \<open>
+  \<open>spin_n_done n k\<close> — состояние, в котором первые \<open>k\<close> процессов уже закончили
+  тело, замок свободен, счётчик равен \<open>k\<close>, а остальные процессы ещё не
+  начинали работу. Регистр 1 завершившегося процесса хранит номер этого
+  процесса: он прочитал счётчик, когда тот был равен его номеру. Параметр
+  \<open>n\<close> в полях не используется и нужен для согласования имён.
+\<close>
 definition spin_n_done :: "nat \<Rightarrow> nat \<Rightarrow> state" where
   "spin_n_done n k =
      initial_state
@@ -2331,9 +2762,19 @@ definition spin_n_done :: "nat \<Rightarrow> nat \<Rightarrow> state" where
                           else if p < k \<and> r = 1 then int p
                           else 0) \<rparr>"
 
+text \<open>
+  Если ещё никто не завершился, \<open>spin_n_done n 0\<close> совпадает с начальным
+  состоянием.
+\<close>
 lemma spin_n_done_zero: "spin_n_done n 0 = initial_state"
   by (simp add: spin_n_done_def initial_state_def state_eqI fun_eq_iff)
 
+text \<open>
+  Из \<open>spin_n_done n k\<close> полное тело процесса \<open>k\<close> переводит систему в
+  \<open>spin_n_done n (Suc k)\<close>, если замок свободен. При \<open>k = 0\<close> свобода замка
+  следует из начального состояния. Лемма — шаг последовательного завершения
+  потоков.
+\<close>
 lemma spinlock_n_thread_run:
   assumes n2: "2 \<le> n" and kn: "k < n" and start: "k = 0 \<or> mem_of (spin_n_done n k) 0 = 0"
   shows "run (prog_spinlock_n n) (spin_n_done n k) (spin_n_thread k) =
@@ -2439,6 +2880,11 @@ proof -
     using cas jmp rd add unl state_eq by (simp add: spin_n_thread_def)
 qed
 
+text \<open>
+  Вспомогательная индукция: если осталось \<open>m\<close> процессов, хвост завершения
+  из \<open>spin_n_done n k\<close> доводит систему до \<open>spin_n_done n n\<close>. Параметр \<open>m\<close>
+  делает индукцию обычной индукцией по натуральному числу.
+\<close>
 lemma spinlock_n_finish_tail_run_aux:
   assumes n2: "2 \<le> n"
   shows "n - k = m \<Longrightarrow> k \<le> n \<Longrightarrow>
@@ -2477,12 +2923,21 @@ next
   then show ?case using one rest by simp
 qed
 
+text \<open>
+  Хвост завершения из \<open>spin_n_done n k\<close> при \<open>k \<le> n\<close> приводит к состоянию,
+  где все \<open>n\<close> процессов закончили работу.
+\<close>
 lemma spinlock_n_finish_tail_run:
   assumes n2: "2 \<le> n" and kn: "k \<le> n"
   shows "run (prog_spinlock_n n) (spin_n_done n k) (spin_n_finish_tail n k) =
      Some (spin_n_done n n)"
   by (rule spinlock_n_finish_tail_run_aux[OF n2 _ kn]) simp
 
+text \<open>
+  Короткое завершение из \<open>spin_n_held n\<close> доводит все процессы до конца:
+  процесс 0 заканчивает критическую секцию, затем остальные потоки
+  отрабатывают по очереди.
+\<close>
 lemma spinlock_n_short_finish_run:
   assumes n2: "2 \<le> n"
   shows "run (prog_spinlock_n n) (spin_n_held n) (spin_n_short_finish n) =
@@ -2548,6 +3003,10 @@ proof -
   then show ?thesis using acq_done rest by simp
 qed
 
+text \<open>
+  Состояние \<open>spin_n_done n n\<close> завершено: каждый процесс программы стоит в
+  конце тела.
+\<close>
 lemma spin_n_done_finished:
   "finished (prog_spinlock_n n) (spin_n_done n n)"
 proof (unfold finished_def, intro allI impI)
@@ -2561,10 +3020,18 @@ proof (unfold finished_def, intro allI impI)
     by simp
 qed
 
+text \<open>
+  В \<open>spin_n_done n n\<close> счётчик равен \<open>n\<close>: каждый из \<open>n\<close> процессов увеличил его
+  один раз.
+\<close>
 lemma spin_n_done_counter:
   "mem_of (spin_n_done n n) 1 = int n"
   by (simp add: spin_n_done_def)
 
+text \<open>
+  Длинный завершающий прогон из начального состояния приходит в
+  \<open>spin_n_done n n\<close>: сначала захват и ожидание, затем короткое завершение.
+\<close>
 lemma spinlock_n_long_finish_run:
   assumes n2: "2 \<le> n"
   shows "run (prog_spinlock_n n) initial_state (spin_n_long_finish n m) =
@@ -2587,6 +3054,12 @@ proof -
   then show ?thesis using spin fin by simp
 qed
 
+text \<open>
+  Длина длинного завершающего прогона равна \<open>5 * n + 2 * m\<close>: пять шагов на
+  каждый поток и два шага на каждый оборот ожидания. Процесс 0 в коротком
+  завершении делает только три шага, потому что два шага захвата уже учтены
+  в начале прогона.
+\<close>
 lemma spin_n_long_finish_length:
   assumes n2: "2 \<le> n"
   shows "length (spin_n_long_finish n m) = 5 * n + 2 * m"
@@ -2602,6 +3075,10 @@ proof -
     using n2 by (simp add: spin_n_long_finish_def)
 qed
 
+text \<open>
+  При \<open>n \<ge> 2\<close> для любой границы \<open>k\<close> есть завершённый прогон длиннее \<open>k\<close>,
+  и в его конце счётчик равен \<open>n\<close>.
+\<close>
 theorem spinlock_n_finished_runs_unbounded:
   assumes n2: "2 \<le> n"
   shows "\<exists>w s. run (prog_spinlock_n n) initial_state w = Some s \<and>
@@ -2622,17 +3099,30 @@ proof -
   show ?thesis using run fin len mem by blast
 qed
 
+text \<open>
+  При \<open>n \<ge> 2\<close> фиксированная граница \<open>max_steps\<close> пропускает некоторый
+  завершённый прогон спинлока из \<open>n\<close> потоков. Как и выше, \<open>max_steps\<close> —
+  произвольное натуральное число в формулировке теоремы.
+\<close>
 theorem max_steps_misses_spinlock_n_finish:
   assumes n2: "2 \<le> n"
   shows "\<exists>w s. run (prog_spinlock_n n) initial_state w = Some s \<and>
       finished (prog_spinlock_n n) s \<and> length w > max_steps"
   using spinlock_n_finished_runs_unbounded[OF n2, where k = max_steps] by blast
 
+text \<open>
+  Следствие для двух потоков: незавершённые прогоны \<open>prog_spinlock\<close> бывают
+  сколь угодно длинными.
+\<close>
 corollary spinlock_unfinished_runs_unbounded_n:
   "\<exists>w s. run prog_spinlock initial_state w = Some s \<and>
       length w > k \<and> \<not> finished prog_spinlock s"
   using spinlock_n_unfinished_runs_unbounded[of 2 k] prog_spinlock_n_eq by simp
 
+text \<open>
+  Следствие для двух потоков: завершённые прогоны \<open>prog_spinlock\<close> бывают
+  сколь угодно длинными, и в конце счётчик равен двум.
+\<close>
 corollary spinlock_finished_runs_unbounded_n:
   "\<exists>w s. run prog_spinlock initial_state w = Some s \<and>
       finished prog_spinlock s \<and> length w > k \<and> mem_of s 1 = 2"
@@ -2645,6 +3135,13 @@ proof -
   show ?thesis using run fin len mem prog_spinlock_n_eq by auto
 qed
 
+section \<open>Цикл из \<open>n\<close> мьютексов\<close>
+
+text \<open>
+  \<open>prog_mutex_cycle n\<close> — \<open>n\<close> процессов и \<open>n\<close> мьютексов. Процесс \<open>p\<close> сначала
+  захватывает мьютекс \<open>p\<close>, затем мьютекс \<open>(p + 1) mod n\<close>. Если каждый успел
+  взять свой первый мьютекс, все ждут следующий и возникает цикл ожидания.
+\<close>
 definition prog_mutex_cycle :: "nat \<Rightarrow> program" where
   "prog_mutex_cycle n =
      \<lparr> n_procs = n,
@@ -2656,6 +3153,10 @@ definition prog_mutex_cycle :: "nat \<Rightarrow> program" where
                          Unlock ((p + 1) mod n), Unlock p]
                    else []) \<rparr>"
 
+text \<open>
+  Двухпоточная взаимная блокировка совпадает с циклом при \<open>n = 2\<close>: процесс 0
+  берёт мьютексы 0 и 1, процесс 1 — мьютексы 1 и 0.
+\<close>
 lemma prog_mutex_cycle_eq: "prog_mutex_deadlock = prog_mutex_cycle 2"
 proof -
   have code_eq: "code prog_mutex_deadlock = code (prog_mutex_cycle 2)"
@@ -2682,6 +3183,10 @@ proof -
     using code_eq by (simp add: prog_mutex_deadlock_def prog_mutex_cycle_def)
 qed
 
+text \<open>
+  При положительном \<open>n\<close> программа цикла корректна: каждый процесс использует
+  только мьютексы с номерами меньше \<open>n\<close>.
+\<close>
 lemma prog_mutex_cycle_wf:
   assumes "0 < n"
   shows "program_wf (prog_mutex_cycle n)"
@@ -2689,15 +3194,29 @@ lemma prog_mutex_cycle_wf:
   unfolding program_wf_def prog_mutex_cycle_def op_wf_def
   by auto
 
+text \<open>
+  \<open>cycle_locked n k\<close> — состояние, в котором первые \<open>k\<close> процессов уже взяли
+  свой первый мьютекс и стоят на втором захвате, а мьютекс \<open>m < k\<close> принадлежит
+  процессу \<open>m\<close>. При \<open>k = n\<close> это состояние тупика.
+\<close>
 definition cycle_locked :: "nat \<Rightarrow> nat \<Rightarrow> state" where
   "cycle_locked n k =
      initial_state
        \<lparr> pc_of := (\<lambda>p. if p < k then 1 else 0),
          owner_of := (\<lambda>m. if m < k then Some m else None) \<rparr>"
 
+text \<open>
+  Если ещё никто не захватил мьютекс, \<open>cycle_locked n 0\<close> совпадает с
+  начальным состоянием.
+\<close>
 lemma cycle_locked_zero: "cycle_locked n 0 = initial_state"
   by (simp add: cycle_locked_def initial_state_def state_eqI fun_eq_iff)
 
+text \<open>
+  Из \<open>cycle_locked n k\<close> процесс \<open>k\<close> может взять свободный мьютекс \<open>k\<close> и
+  перевести систему в \<open>cycle_locked n (Suc k)\<close>. Так строится прогон, в
+  котором каждый процесс берёт свой первый мьютекс.
+\<close>
 lemma mutex_cycle_step:
   assumes n1: "0 < n" and kn: "k < n"
   shows "step (prog_mutex_cycle n) k (cycle_locked n k) =
@@ -2755,6 +3274,10 @@ proof -
   show ?thesis using step state_eq by simp
 qed
 
+text \<open>
+  Прогон \<open>[0..<k]\<close> из начального состояния приходит в \<open>cycle_locked n k\<close>:
+  процессы 0, ..., \<open>k - 1\<close> по очереди берут свой первый мьютекс.
+\<close>
 lemma mutex_cycle_run:
   assumes n1: "0 < n" and kn: "k \<le> n"
   shows "run (prog_mutex_cycle n) initial_state [0..<k] = Some (cycle_locked n k)"
@@ -2780,6 +3303,11 @@ next
   then show ?case using pref step by simp
 qed
 
+text \<open>
+  В \<open>cycle_locked n n\<close> процесс \<open>p\<close> не разрешён: он уже держит мьютекс \<open>p\<close> и
+  ждёт мьютекс \<open>(p + 1) mod n\<close>, которым владеет следующий процесс. Условие
+  \<open>n \<ge> 2\<close> нужно, чтобы следующий номер отличался от текущего.
+\<close>
 lemma mutex_cycle_not_enabled:
   assumes n2: "2 \<le> n" and pn: "p < n"
   shows "\<not> enabled (prog_mutex_cycle n) p (cycle_locked n n)"
@@ -2800,6 +3328,10 @@ proof -
   then show ?thesis using nxt by (simp add: enabled_def)
 qed
 
+text \<open>
+  Состояние \<open>cycle_locked n n\<close> не завершено: процессы стоят на втором захвате,
+  а не в конце кода.
+\<close>
 lemma mutex_cycle_not_finished:
   assumes n1: "0 < n"
   shows "\<not> finished (prog_mutex_cycle n) (cycle_locked n n)"
@@ -2815,6 +3347,11 @@ proof -
   ultimately show ?thesis by (auto simp: finished_def)
 qed
 
+text \<open>
+  При \<open>n \<ge> 2\<close> прогон \<open>[0..<n]\<close> достигает тупика: ни один процесс не разрешён,
+  и состояние не завершено. Каждый процесс держит свой первый мьютекс и ждёт
+  мьютекс соседа.
+\<close>
 theorem mutex_cycle_deadlock_reached:
   assumes n2: "2 \<le> n"
   shows "\<exists>s. run (prog_mutex_cycle n) initial_state [0..<n] = Some s \<and>
@@ -2832,6 +3369,11 @@ proof -
   show ?thesis using run en fin by blast
 qed
 
+text \<open>
+  Следствие для двух потоков: прогон \<open>[0, 1]\<close> программы
+  \<open>prog_mutex_deadlock\<close> достигает тупика. Это то же утверждение, что
+  \<open>mutex_deadlock_reached\<close>, полученное из цикла при \<open>n = 2\<close>.
+\<close>
 corollary mutex_deadlock_reached_n:
   "\<exists>s. run prog_mutex_deadlock initial_state [0, 1] = Some s \<and>
       \<not> enabled prog_mutex_deadlock 0 s \<and>

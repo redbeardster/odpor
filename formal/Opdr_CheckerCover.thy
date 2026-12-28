@@ -11,10 +11,34 @@ text \<open>
   fits in the fuel.
 \<close>
 
+text \<open>
+  Обзор файла. Покрывающий поиск проверщика перед обходом корней
+  восстанавливает каждый разрешённый процесс вне множества сна.
+  Подготовка \<open>cover_ready\<close> всегда сеет такие процессы, даже если дерево
+  уже частично заполнено. Поэтому гонка, вставленная в ещё не
+  исследованного ребёнка, не может отбросить продолжение. После этого
+  восстановления поиск \<open>cover_explore\<close> для любого дерева пробуждения
+  идёт по тем же процессам, что и поиск со множествами сна, и покрывает
+  классы Мазуркевича, чей максимальный прогон укладывается в топливо.
+\<close>
+
+text \<open>
+  Подготовка дерева проверщика: сначала удаляются корни спящих процессов,
+  затем в дерево сеются все процессы из \<open>wake_seed_list\<close>. В отличие от
+  \<open>wake_ready\<close>, посев выполняется всегда, а не только для открытого
+  дерева. Так проверщик возвращает в дерево каждый разрешённый процесс вне
+  сна, даже если ранее вставленное обращение оставило частичного ребёнка.
+\<close>
 definition cover_ready :: "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> wtree \<Rightarrow> wtree" where
   "cover_ready P s Sleep W =
      wt_seed (wake_seed_list P s Sleep) (wt_remove_sleeping Sleep W)"
 
+text \<open>
+  Каждый разрешённый процесс вне сна становится корнем дерева
+  \<open>cover_ready\<close>, независимо от формы исходного дерева. Это условие
+  полноты корней, на котором держится совпадение с поиском со
+  множествами сна.
+\<close>
 lemma cover_ready_root:
   assumes en: "enabled P p s" and awake: "p \<notin> Sleep"
   shows "p \<in> wt_roots (cover_ready P s Sleep W)"
@@ -24,6 +48,14 @@ proof -
   then show ?thesis by (simp add: cover_ready_def wt_seed_root)
 qed
 
+text \<open>
+  Покрывающий поиск проверщика с топливом. Функция \<open>cover_explore\<close> устроена
+  как \<open>dpor_explore\<close>: она находит гонки, вставляет обращения в дерево,
+  рекурсивно исследует ребёнка и передаёт гонки предкам. Отличие в
+  подготовке дерева: вместо \<open>wake_ready\<close> вызывается \<open>cover_ready\<close>,
+  который всегда восстанавливает бодрствующие разрешённые процессы.
+  Результат — пара из множества трасс и списка гонок.
+\<close>
 fun cover_explore ::
   "nat \<Rightarrow> program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> wtree \<Rightarrow> vc_event list \<Rightarrow> clock_state \<Rightarrow>
     pid list set \<times> (nat \<times> pid list) list"
@@ -55,10 +87,19 @@ where
            in ((#) p ` fst rec \<union> fst rest,
                found @ ancestor_races (length es) (snd rec) @ snd rest)))"
 
+text \<open>
+  Покрывающий поиск из начального состояния: первая компонента
+  \<open>cover_explore\<close> с пустым сном, пустым деревом, пустым списком событий
+  и нулевыми часами.
+\<close>
 definition cover_search :: "nat \<Rightarrow> program \<Rightarrow> state \<Rightarrow> pid list set" where
   "cover_search fuel P s =
      fst (cover_explore fuel P s {} wt_empty [] clock0)"
 
+text \<open>
+  В терминальном состоянии покрывающий поиск возвращает множество из
+  одной пустой трассы. База согласована с поиском со множествами сна.
+\<close>
 lemma cover_explore_terminal:
   assumes fin: "terminal P s"
   shows "fst (cover_explore fuel P s Sleep W es C) = {[]}"
@@ -70,6 +111,12 @@ next
   then show ?thesis using fin by simp
 qed
 
+text \<open>
+  Если все разрешённые процессы вне сна являются корнями и
+  \<open>dpor_next\<close> не находит кандидата, то процесс с допустимым номером
+  не может быть одновременно разрешён, бодрствовать и ещё не входить
+  в \<open>Done\<close>. Иначе он попал бы в список кандидатов.
+\<close>
 lemma cover_next_none:
   assumes ready: "\<forall>p. enabled P p s \<and> p \<notin> Sleep \<longrightarrow> p \<in> wt_roots W"
     and none: "dpor_next P s Sleep W Done = None"
@@ -106,6 +153,11 @@ proof
   then show False using none by simp
 qed
 
+text \<open>
+  Если \<open>dpor_next\<close> не находит кандидата, а корни полны, то среди ещё
+  не обработанных процессов нет разрешённого бодрствующего. Тогда и
+  поиск со множествами сна по оставшемуся списку ничего не найдёт.
+\<close>
 lemma cover_no_candidates:
   assumes ready: "\<forall>p. enabled P p s \<and> p \<notin> Sleep \<longrightarrow> p \<in> wt_roots W"
     and none: "dpor_next P s Sleep W Done = None"
@@ -121,6 +173,13 @@ proof (rule ballI)
   then show "\<not> (enabled P p s \<and> p \<notin> Sleep)" using nd by simp
 qed
 
+text \<open>
+  Если корни полны и \<open>dpor_next\<close> выбирает процесс \<open>p\<close>, то список ещё
+  не обработанных процессов разбивается как префикс, затем \<open>p\<close>, затем
+  суффикс, причём ни один процесс префикса не является одновременно
+  разрешённым и бодрствующим. Поиск со множествами сна пропускает такой
+  префикс, поэтому оба поиска берут один и тот же следующий процесс.
+\<close>
 lemma cover_next_split:
   assumes ready: "\<forall>p. enabled P p s \<and> p \<notin> Sleep \<longrightarrow> p \<in> wt_roots W"
     and nxt: "dpor_next P s Sleep W Done = Some p"
@@ -230,6 +289,11 @@ proof -
   qed
 qed
 
+text \<open>
+  После подготовки \<open>cover_ready\<close> каждый разрешённый процесс вне сна
+  является корнем. Это инвариант, который цикл сохраняет при вставке
+  гонок и при расширении множества сна.
+\<close>
 lemma cover_ready_roots:
   "\<forall>p. enabled P p s \<and> p \<notin> Sleep \<longrightarrow> p \<in> wt_roots (cover_ready P s Sleep W)"
 proof (intro allI impI)
@@ -240,6 +304,11 @@ proof (intro allI impI)
     by (rule cover_ready_root[OF en awake])
 qed
 
+text \<open>
+  Полнота корней сохраняется при добавлении процесса в множество сна:
+  условие для оставшихся бодрствующих процессов следует из прежнего
+  условия.
+\<close>
 lemma cover_roots_sleep:
   assumes ready: "\<forall>p. enabled P p s \<and> p \<notin> Sleep \<longrightarrow> p \<in> wt_roots W"
   shows "\<forall>p. enabled P p s \<and> p \<notin> insert q Sleep \<longrightarrow> p \<in> wt_roots W"
@@ -250,6 +319,10 @@ proof (intro allI impI)
   then show "p \<in> wt_roots W" using ready by simp
 qed
 
+text \<open>
+  Вставка гонок сохраняет полноту корней: множество корней при вставке
+  только расширяется.
+\<close>
 lemma cover_roots_insert:
   assumes ready: "\<forall>p. enabled P p s \<and> p \<notin> Sleep \<longrightarrow> p \<in> wt_roots W"
   shows "\<forall>p. enabled P p s \<and> p \<notin> Sleep \<longrightarrow>
@@ -263,6 +336,11 @@ proof (intro allI impI)
   then show "p \<in> wt_roots (insert_races_at d rs W)" using root by blast
 qed
 
+text \<open>
+  Развёртка шага цикла \<open>cover_loop\<close>, когда \<open>dpor_next\<close> выбирает процесс
+  \<open>p\<close>. Лемма нужна, чтобы в доказательствах явно работать с найденными
+  гонками, обновлённым деревом и рекурсивным вызовом.
+\<close>
 lemma cover_loop_some:
   assumes nxt: "dpor_next P s Sleep W Done = Some p"
   shows "cover_loop (Suc n) fuel P s Sleep W es C Done =
@@ -281,6 +359,14 @@ lemma cover_loop_some:
          found @ ancestor_races (length es) (snd rec) @ snd rest))"
   using nxt by simp
 
+text \<open>
+  Если рекурсивный покрывающий поиск совпадает с поиском со множествами
+  сна, корни полны, а счётчик \<open>n\<close> покрывает ещё не обработанные
+  процессы, то первая компонента \<open>cover_loop\<close> совпадает с
+  \<open>sleep_from\<close> по оставшемуся списку процессов. Индукция по \<open>n\<close>
+  использует разбиение списка кандидатов и сохранение полноты корней
+  после вставки гонок и сна.
+\<close>
 lemma cover_loop_eq_sleep:
   assumes ih: "\<And>s' Sleep' W' es' C'.
       fst (cover_explore fuel P s' Sleep' W' es' C') = sleep_explore fuel P s' Sleep'"
@@ -488,6 +574,13 @@ next
   qed
 qed
 
+text \<open>
+  Первая компонента \<open>cover_explore\<close> совпадает с \<open>sleep_explore\<close> для
+  любого дерева пробуждения. Подготовка \<open>cover_ready\<close> восстанавливает
+  полные корни, поэтому равенство циклов применимо без предположения
+  об открытости дерева. Это главное отличие от поиска, который сеет
+  только открытое дерево.
+\<close>
 lemma cover_explore_eq_sleep:
   "fst (cover_explore fuel P s Sleep W es C) = sleep_explore fuel P s Sleep"
 proof (induct fuel arbitrary: s Sleep W es C)
@@ -542,6 +635,11 @@ next
   qed
 qed
 
+text \<open>
+  Покрывающий поиск проверщика покрывает каждый класс Мазуркевича, чей
+  максимальный прогон укладывается в топливо. Покрытие следует из
+  совпадения с поиском со множествами сна.
+\<close>
 theorem cover_search_covers:
   assumes fuel: "length w \<le> fuel"
     and max: "maximal_run P s w"

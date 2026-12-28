@@ -11,39 +11,100 @@ text \<open>
   lock or unlock also merges the clocks of reads since that write.
 \<close>
 
+text \<open>
+  Структура файла. Сначала акторы нумеруются рангами, чтобы векторные часы
+  индексировались единообразно. Затем шаг классифицируется как локальный,
+  ресурсный или записывающий, и задаётся обновление часов TSO. После этого
+  исполнение сопровождается журналом событий, и определяются конфликт
+  событий, отношение happens-before и наблюдаемость по часам. В конце
+  доказаны базовые свойства воспроизведения и связь конфликта шагов с
+  конфликтом событий.
+\<close>
+
+section \<open>Ранги акторов\<close>
+
+text \<open>
+  Ранг актора в векторных часах. Процесс \<open>p\<close> имеет ранг \<open>p\<close>, сброс
+  процесса \<open>p\<close> имеет ранг \<open>n_procs + p\<close>. Так процессы и сбросы получают
+  различные компоненты часов, как в проверщике.
+\<close>
+
 definition tso_actor_rank :: "program \<Rightarrow> tactor \<Rightarrow> nat" where
   "tso_actor_rank P actor =
      (case actor of
         AProc p \<Rightarrow> p
       | AFlush p \<Rightarrow> n_procs P + p)"
 
+text \<open>
+  Восстановление актора по рангу: ранги меньше числа процессов дают
+  процессы, остальные — сбросы. Это обратное отображение к \<open>tso_actor_rank\<close>
+  на допустимых акторах.
+\<close>
+
 definition tso_actor_of_rank :: "program \<Rightarrow> nat \<Rightarrow> tactor" where
   "tso_actor_of_rank P k =
      (if k < n_procs P then AProc k else AFlush (k - n_procs P))"
 
+text \<open>
+  Число акторов TSO равно удвоенному числу процессов: у каждого процесса
+  есть шаг программы и шаг сброса.
+\<close>
+
 definition tso_n_actors :: "program \<Rightarrow> nat" where
   "tso_n_actors P = 2 * n_procs P"
+
+text \<open>
+  Ранг процесса равен его идентификатору.
+\<close>
 
 lemma tso_actor_rank_proc [simp]: "tso_actor_rank P (AProc p) = p"
   by (simp add: tso_actor_rank_def)
 
+text \<open>
+  Ранг сброса равен числу процессов плюс идентификатор процесса.
+\<close>
+
 lemma tso_actor_rank_flush [simp]: "tso_actor_rank P (AFlush p) = n_procs P + p"
   by (simp add: tso_actor_rank_def)
+
+text \<open>
+  Для актора с допустимым идентификатором процесса восстановление по его
+  рангу возвращает того же актора.
+\<close>
 
 lemma tso_actor_of_rank_rank:
   assumes "tso_actor_pid actor < n_procs P"
   shows "tso_actor_of_rank P (tso_actor_rank P actor) = actor"
   using assms by (cases actor) (simp_all add: tso_actor_of_rank_def)
 
+text \<open>
+  Для ранга меньше числа акторов ранг восстановленного актора совпадает с
+  исходным рангом.
+\<close>
+
 lemma tso_actor_rank_of_rank:
   assumes "k < tso_n_actors P"
   shows "tso_actor_rank P (tso_actor_of_rank P k) = k"
   using assms by (simp add: tso_actor_of_rank_def tso_n_actors_def)
 
+text \<open>
+  Ранг допустимого актора меньше общего числа акторов. Это нужно, чтобы
+  индексы часов лежали в ожидаемом диапазоне.
+\<close>
+
 lemma tso_actor_rank_bound:
   assumes "tso_actor_pid actor < n_procs P"
   shows "tso_actor_rank P actor < tso_n_actors P"
   using assms by (cases actor) (simp_all add: tso_n_actors_def)
+
+section \<open>Классификация шага для часов\<close>
+
+text \<open>
+  Локальность шага для часов: истинна только для чтения, пересланного из
+  локального буфера. Сброс не локален. Записи, переходы и барьер здесь не
+  считаются локальными в этом узком смысле; они всё равно не трогают часы
+  ресурсов, потому что их ресурс либо отсутствует, либо равен \<open>RLocal\<close>.
+\<close>
 
 definition tso_step_local :: "program \<Rightarrow> tso_state \<Rightarrow> tactor \<Rightarrow> bool" where
   "tso_step_local P s actor \<longleftrightarrow>
@@ -54,6 +115,12 @@ definition tso_step_local :: "program \<Rightarrow> tso_state \<Rightarrow> tact
            | Some a \<Rightarrow> local_read s p a)
       | AFlush _ \<Rightarrow> False)"
 
+text \<open>
+  Ресурс шага для часов. Локальное чтение ресурса не имеет. Иначе берётся
+  ресурс актора, но \<open>RLocal\<close> отбрасывается. Остаются память переменной или
+  мьютекс: именно эти ресурсы участвуют в слиянии часов записи и чтения.
+\<close>
+
 definition tso_step_resource :: "program \<Rightarrow> tso_state \<Rightarrow> tactor \<Rightarrow> resource option" where
   "tso_step_resource P s actor =
      (if tso_step_local P s actor then None
@@ -62,10 +129,24 @@ definition tso_step_resource :: "program \<Rightarrow> tso_state \<Rightarrow> t
            | Some RLocal \<Rightarrow> None
            | Some r \<Rightarrow> Some r)"
 
+text \<open>
+  Шаг считается записью для часов, если у него есть глобальный ресурс и
+  актор выполняет глобальную запись. Сюда входят сброс, \<open>Cas\<close>, \<open>Lock\<close> и
+  \<open>Unlock\<close>. Такая запись дополнительно сливает часы чтений ресурса.
+\<close>
+
 definition tso_step_write :: "program \<Rightarrow> tso_state \<Rightarrow> tactor \<Rightarrow> bool" where
   "tso_step_write P s actor \<longleftrightarrow>
      tso_step_resource P s actor \<noteq> None \<and>
      tso_actor_write actor (tso_actor_op_of P actor s)"
+
+section \<open>Состояние часов и шаг обновления\<close>
+
+text \<open>
+  Состояние векторных часов TSO. \<open>tcs_proc\<close> хранит часы каждого ранга,
+  \<open>tcs_write\<close> — часы последней записи ресурса, \<open>tcs_read\<close> — слитые часы
+  чтений ресурса с момента последней записи.
+\<close>
 
 datatype tso_clock_state =
   TsoClockState
@@ -73,8 +154,23 @@ datatype tso_clock_state =
     (tcs_write: "resource \<Rightarrow> vclock")
     (tcs_read: "resource \<Rightarrow> vclock")
 
+text \<open>
+  Начальные часы: все компоненты нулевые. С них начинается воспроизведение
+  трассы.
+\<close>
+
 definition tso_clock0 :: tso_clock_state where
   "tso_clock0 = TsoClockState (\<lambda>_. vc_zero) (\<lambda>_. vc_zero) (\<lambda>_. vc_zero)"
+
+text \<open>
+  Один шаг обновления часов. Берётся текущий вектор актора; для сброса он
+  сливается с часами процесса. Если шаг обращается к ресурсу, вектор
+  сливается с часами последней записи. Если шаг сам является записью, он
+  ещё сливается с часами чтений ресурса. Затем компонента ранга получает
+  время \<open>t\<close>. Часы записи обновляются у записи, часы чтения сливаются у
+  чтения и обнуляются у записи. Результат — новое состояние часов и вектор
+  события.
+\<close>
 
 definition tso_clock_step ::
   "program \<Rightarrow> tso_state \<Rightarrow> tactor \<Rightarrow> nat \<Rightarrow> tso_clock_state \<Rightarrow> tso_clock_state \<times> vclock"
@@ -102,6 +198,14 @@ where
                        else (tcs_read C)(r := vc_merge (tcs_read C r) vc))
       in (TsoClockState proc' write' read', vc))"
 
+section \<open>События, воспроизведение и happens-before\<close>
+
+text \<open>
+  Событие трассы с часами: актор, признаки локальности и записи, ресурс,
+  время и векторные часы события. По этим полям позже определяются конфликт
+  событий и наблюдаемость.
+\<close>
+
 datatype tso_vc_event =
   TsoVcEvent
     (tso_ev_actor: tactor)
@@ -110,6 +214,13 @@ datatype tso_vc_event =
     (tso_ev_write: bool)
     (tso_ev_time: nat)
     (tso_ev_vc: vclock)
+
+text \<open>
+  Воспроизведение последовательности акторов вместе с часами. Каждый
+  успешный шаг порождает событие с временем \<open>Suc d\<close> и обновляет часы.
+  Если какой-то шаг невозможен, результат \<open>None\<close>. Параметр \<open>d\<close> — смещение
+  времени, чтобы продолжать воспроизведение после префикса.
+\<close>
 
 fun tso_replay
   :: "program \<Rightarrow> tso_state \<Rightarrow> tso_clock_state \<Rightarrow> nat \<Rightarrow> tactor list \<Rightarrow>
@@ -130,11 +241,22 @@ where
                             (tso_step_write P s actor) (Suc d) vc # es,
                           s'', C''))))"
 
+text \<open>
+  Воспроизведение из начальных часов и нулевого смещения, возвращающее
+  только список событий. Это удобная форма для итоговой характеризации.
+\<close>
+
 definition tso_replay0 :: "program \<Rightarrow> tso_state \<Rightarrow> tactor list \<Rightarrow> tso_vc_event list option" where
   "tso_replay0 P s w =
      (case tso_replay P s tso_clock0 0 w of
         None \<Rightarrow> None
       | Some (es, _, _) \<Rightarrow> Some es)"
+
+text \<open>
+  Конфликт двух событий: разные акторы, оба не локальны, один и тот же
+  существующий ресурс, и хотя бы одно событие — запись. Определение
+  повторяет конфликт шагов, но уже на записанных событиях трассы.
+\<close>
 
 definition tso_ev_conflict :: "tso_vc_event \<Rightarrow> tso_vc_event \<Rightarrow> bool" where
   "tso_ev_conflict e1 e2 \<longleftrightarrow>
@@ -151,6 +273,13 @@ text \<open>
   relation is transitive.
 \<close>
 
+text \<open>
+  Отношение happens-before на событиях трассы. События одного актора
+  упорядочены по программному порядку. Каждое более раннее событие процесса
+  предшествует последующему сбросу того же процесса. Конфликтующие события
+  упорядочены по появлению в трассе. Отношение транзитивно замыкается.
+\<close>
+
 inductive tso_hb :: "tso_vc_event list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> bool" for es where
   tso_hb_po:
     "\<lbrakk> i < j; j < length es; tso_ev_actor (es ! i) = tso_ev_actor (es ! j) \<rbrakk>
@@ -165,10 +294,24 @@ inductive tso_hb :: "tso_vc_event list \<Rightarrow> nat \<Rightarrow> nat \<Rig
      \<Longrightarrow> tso_hb es i j"
 | tso_hb_tr: "\<lbrakk> tso_hb es i j; tso_hb es j k \<rbrakk> \<Longrightarrow> tso_hb es i k"
 
+text \<open>
+  Событие \<open>j\<close> видит более раннее событие \<open>i\<close>, если компонента часов \<open>j\<close>
+  для ранга актора \<open>i\<close> не меньше времени события \<open>i\<close>. Это наблюдаемый
+  критерий, который в следующей теории совпадает с happens-before.
+\<close>
+
 definition tso_sees :: "program \<Rightarrow> tso_vc_event list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> bool" where
   "tso_sees P es j i \<longleftrightarrow>
      i < j \<and> j < length es \<and>
      tso_ev_vc (es ! j) (tso_actor_rank P (tso_ev_actor (es ! i))) \<ge> tso_ev_time (es ! i)"
+
+section \<open>Свойства обновления часов и воспроизведения\<close>
+
+text \<open>
+  Вектор события равен результату слияний и тика, без обновления таблиц
+  состояния часов. Лемма даёт удобную форму второй компоненты
+  \<open>tso_clock_step\<close>.
+\<close>
 
 lemma tso_clock_step_snd:
   "snd (tso_clock_step P s actor t C) =
@@ -183,9 +326,20 @@ lemma tso_clock_step_snd:
            (if tso_step_write P s actor then vc_merge vc1 (tcs_read C (the ropt)) else vc1))"
   by (simp add: tso_clock_step_def Let_def)
 
+text \<open>
+  После шага компонента часов ранга актора равна времени шага. Это следует
+  из определения \<open>vc_tick\<close>.
+\<close>
+
 lemma tso_clock_step_time:
   "snd (tso_clock_step P s actor t C) (tso_actor_rank P actor) = t"
   by (simp add: tso_clock_step_snd vc_tick_def Let_def)
+
+text \<open>
+  Если воспроизведение успешно, то обычное исполнение той же
+  последовательности доходит до того же состояния. Часы не влияют на
+  семантику шагов.
+\<close>
 
 lemma tso_replay_run:
   "tso_replay P s C d w = Some (es, s', C') \<Longrightarrow> tso_run P s w = Some s'"
@@ -202,6 +356,12 @@ next
   have "tso_run P s1 w = Some s'" by (rule Cons.hyps[OF rest])
   then show ?case using step by simp
 qed
+
+text \<open>
+  Если исполнение успешно, то воспроизведение с любыми часами и смещением
+  тоже успешно и даёт то же конечное состояние. Существуют список событий
+  и конечные часы.
+\<close>
 
 lemma tso_run_replay:
   assumes "tso_run P s w = Some s'"
@@ -222,6 +382,11 @@ next
   then show ?case using step clk by simp
 qed
 
+text \<open>
+  Число событий успешного воспроизведения равно длине последовательности
+  акторов.
+\<close>
+
 lemma tso_replay_length:
   "tso_replay P s C d w = Some (es, s', C') \<Longrightarrow> length es = length w"
 proof (induct w arbitrary: s C d es s' C')
@@ -236,6 +401,11 @@ next
     by (auto split: option.splits prod.splits)
   then show ?case using Cons.hyps by simp
 qed
+
+text \<open>
+  Акторы событий успешного воспроизведения в точности совпадают с исходной
+  последовательностью.
+\<close>
 
 lemma tso_replay_actors:
   assumes "tso_replay P s C d w = Some (es, s', C')"
@@ -254,6 +424,11 @@ next
   have "map tso_ev_actor es1 = w" by (rule Cons.hyps[OF rest])
   then show ?case using es by simp
 qed
+
+text \<open>
+  Время события с индексом \<open>i\<close> равно смещению плюс \<open>Suc i\<close>. При нулевом
+  смещении времена равны \<open>1, 2, ...\<close>, как в проверщике.
+\<close>
 
 lemma tso_replay_times:
   assumes "tso_replay P s C d w = Some (es, s', C')"
@@ -283,16 +458,33 @@ next
   qed
 qed
 
+text \<open>
+  Если \<open>i\<close> happens-before \<open>j\<close>, то \<open>i < j\<close> и \<open>j\<close> лежит внутри трассы.
+  Отношение строго упорядочивает события по времени появления.
+\<close>
+
 lemma tso_hb_bounds:
   "tso_hb es i j \<Longrightarrow> i < j \<and> j < length es"
   by (induct rule: tso_hb.induct) auto
 
+text \<open>
+  Happens-before иррефлексивно: событие не предшествует самому себе.
+\<close>
+
 lemma tso_hb_irrefl: "\<not> tso_hb es i i"
   using tso_hb_bounds by auto
+
+text \<open>
+  Если \<open>j\<close> видит \<open>i\<close>, то \<open>i < j\<close> и \<open>j\<close> лежит внутри трассы.
+\<close>
 
 lemma tso_sees_bounds:
   "tso_sees P es j i \<Longrightarrow> i < j \<and> j < length es"
   by (simp add: tso_sees_def)
+
+text \<open>
+  Конфликт событий симметричен.
+\<close>
 
 lemma tso_ev_conflict_sym:
   assumes conf: "tso_ev_conflict e1 e2"
@@ -324,6 +516,15 @@ proof -
     show "tso_ev_write e2 \<or> tso_ev_write e1" using wr by blast
   qed
 qed
+
+section \<open>Связь конфликта шагов с конфликтом событий\<close>
+
+text \<open>
+  Если два разрешённых актора конфликтуют в состоянии, то соответствующие
+  события шага тоже конфликтуют. Доказательство показывает, что локальность
+  и ресурс шага для часов совпадают с локальностью и ресурсом актора в
+  условиях конфликта.
+\<close>
 
 lemma tso_step_resource_conflict:
   assumes enA: "tso_enabled P A s"
@@ -473,6 +674,11 @@ proof -
   ultimately show ?thesis
     using ne locA locB by (simp add: tso_ev_conflict_def)
 qed
+
+text \<open>
+  Если два разрешённых актора независимы, их события шага не конфликтуют.
+  Иначе из конфликта событий восстанавливался бы конфликт шагов.
+\<close>
 
 lemma tso_independent_imp_not_ev_conflict:
   assumes ind: "tso_independent P s A B"
@@ -672,6 +878,11 @@ proof
   then show False using ind by (simp add: tso_independent_def)
 qed
 
+text \<open>
+  Первое событие воспроизведения имеет в компоненте своего ранга время
+  шага. Событие всегда видит само себя по собственной компоненте часов.
+\<close>
+
 lemma tso_clock_step_sees_self:
   assumes "tso_replay P s C d (actor # w) = Some (es, s', C')"
   shows "tso_ev_vc (es ! 0) (tso_actor_rank P actor) = Suc d"
@@ -688,6 +899,13 @@ proof -
   then show ?thesis using es by simp
 qed
 
+section \<open>Примеры воспроизведения\<close>
+
+text \<open>
+  Начальные записи примера store buffering успешно воспроизводятся с
+  часами.
+\<close>
+
 lemma prog_tso_clock_sb_replay:
   "tso_replay0 prog_tso_sb_writes initial_tso_state [AProc 0, AProc 1] \<noteq> None"
 proof -
@@ -702,6 +920,10 @@ proof -
     using tso_run_replay by blast
   then show ?thesis by (simp add: tso_replay0_def)
 qed
+
+text \<open>
+  Трасса конфликтующих сбросов успешно воспроизводится с часами.
+\<close>
 
 lemma prog_tso_clock_conflict_replay:
   "tso_replay0 prog_tso_conflict_flushes initial_tso_state

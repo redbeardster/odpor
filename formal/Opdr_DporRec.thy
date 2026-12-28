@@ -14,9 +14,46 @@ text \<open>
   is the length-one case of the same invariant.
 \<close>
 
+text \<open>
+  Обзор файла. Сначала вводится граница длины максимальных прогонов
+  \<open>run_bound\<close> и рекурсивный инвариант покрытия \<open>covers_fuel\<close>: в каждом
+  нетерминальном состоянии готовое дерево покрывает неотложенные
+  прогоны, а каждый бодрствующий корень ведёт к дочернему дереву,
+  которое покрывает продолжения. Если из каждого достижимого состояния
+  есть максимальное продолжение и топливо достаточно, открытое дерево
+  удовлетворяет инварианту. Программы без переходов с достаточным
+  числом оставшихся инструкций — частный случай. Затем инвариант
+  \<open>ready_covers\<close> сохраняется при вставке одиночных обращений. Во
+  второй половине файла формальная модель посева даёт листовых детей,
+  поэтому поиск со вставкой гонок из открытого дерева совпадает с
+  поиском со множествами сна и покрывает классы Мазуркевича без
+  предположения об одиночных гонках. Проверщик сеет непустого ребёнка
+  иначе, и там обращение длины не меньше двух может оставить
+  частичное дерево.
+\<close>
+
+
+section \<open>Граница прогонов и инвариант покрытия\<close>
+
+text \<open>
+  Топливо \<open>fuel\<close> ограничивает состояние, если каждый максимальный
+  прогон из этого состояния имеет длину не больше \<open>fuel\<close>. Условие
+  нужно, чтобы рекурсивный поиск успел дойти до терминальных состояний.
+\<close>
 definition run_bound :: "program \<Rightarrow> state \<Rightarrow> nat \<Rightarrow> bool" where
   "run_bound P s fuel \<longleftrightarrow> (\<forall>w. maximal_run P s w \<longrightarrow> length w \<le> fuel)"
 
+
+text \<open>
+  Рекурсивный инвариант покрытия с топливом. При нулевом топливе
+  состояние должно быть терминальным. При положительном топливе либо
+  состояние терминально, либо подготовленное дерево покрывает
+  неотложенные прогоны последовательностями, а каждый бодрствующий
+  корень ведёт к дочернему дереву, которое покрывает продолжения
+  после обновления сна с меньшим топливом. Инвариант описывает, когда
+  дерево достаточно для покрытия всех нужных классов из данного
+  состояния.
+\<close>
 fun covers_fuel ::
   "nat \<Rightarrow> program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> wtree \<Rightarrow> bool"
 where
@@ -31,6 +68,11 @@ where
               (sleep_update P s (the (next_op P p s)) Sleep)
               (wt_child W' p))))"
 
+
+text \<open>
+  Терминальное состояние удовлетворяет любой границе топлива: единственный
+  максимальный прогон пуст.
+\<close>
 lemma run_bound_terminal:
   assumes fin: "terminal P s"
   shows "run_bound P s fuel"
@@ -41,6 +83,12 @@ proof (unfold run_bound_def, intro allI impI)
   then show "length w \<le> fuel" by simp
 qed
 
+
+text \<open>
+  Если процесс разрешён и после его шага продолжение максимально, то
+  прогон, начинающийся с этого процесса, максимален в исходном
+  состоянии. Лемма поднимает максимальность с ребёнка на родителя.
+\<close>
 lemma maximal_run_cons:
   assumes en: "enabled P p s"
     and np: "next_op P p s = Some a"
@@ -55,6 +103,12 @@ proof -
   then show ?thesis using fin by (simp add: maximal_run_def)
 qed
 
+
+text \<open>
+  Если топливо \<open>Suc n\<close> ограничивает состояние, то после шага
+  разрешённого процесса топливо \<open>n\<close> ограничивает новое состояние:
+  максимальное продолжение удлиняет прогон на один шаг.
+\<close>
 lemma run_bound_step:
   assumes bound: "run_bound P s (Suc n)"
     and en: "enabled P p s"
@@ -71,6 +125,13 @@ proof (unfold run_bound_def, intro allI impI)
   then show "length w \<le> n" by simp
 qed
 
+
+text \<open>
+  Для программы без переходов, если счётчики команд не выходят за код
+  и число оставшихся шагов не превосходит топлива, то топливо
+  ограничивает состояние. Длина любого прогона не больше числа
+  оставшихся инструкций.
+\<close>
 lemma jump_free_run_bound:
   assumes jf: "jump_free P"
     and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
@@ -86,10 +147,22 @@ proof (unfold run_bound_def, intro allI impI)
   then show "length w \<le> fuel" using fuel by simp
 qed
 
+
+text \<open>
+  Из состояния всегда есть завершение, если из каждого достижимого
+  состояния существует максимальный прогон. Условие запрещает
+  бесконечные вычисления и нужно, чтобы нулевое топливо было возможно
+  только в терминальном состоянии.
+\<close>
 definition always_terminates :: "program \<Rightarrow> state \<Rightarrow> bool" where
   "always_terminates P s \<longleftrightarrow>
      (\<forall>w s'. run P s w = Some s' \<longrightarrow> (\<exists>v. maximal_run P s' v))"
 
+
+text \<open>
+  Если из состояния всегда есть завершение, то максимальный прогон
+  существует уже из самого этого состояния: пустой прогон достигает его.
+\<close>
 lemma always_terminates_self:
   assumes allterm: "always_terminates P s"
   shows "\<exists>w. maximal_run P s w"
@@ -100,6 +173,11 @@ proof -
   then show ?thesis using reached by blast
 qed
 
+
+text \<open>
+  Свойство всегда завершаться сохраняется после одного шага: любое
+  состояние, достижимое из нового, достижимо и из старого.
+\<close>
 lemma always_terminates_step:
   assumes allterm: "always_terminates P s"
     and step: "step P p s = Some s'"
@@ -113,6 +191,11 @@ proof (unfold always_terminates_def, intro allI impI)
   then show "\<exists>v. maximal_run P s'' v" using from_s by blast
 qed
 
+
+text \<open>
+  В программе без переходов успешный прогон сохраняет границу
+  счётчиков команд: после прогона они по-прежнему не выходят за код.
+\<close>
 lemma jump_free_run_pc_bound:
   assumes jf: "jump_free P"
     and run: "run P s w = Some s'"
@@ -131,6 +214,12 @@ next
   show ?case by (rule Cons.hyps[OF rest pc1])
 qed
 
+
+text \<open>
+  В программе без переходов с корректными счётчиками команд из любого
+  состояния существует максимальный прогон. Индукция идёт по числу
+  оставшихся шагов: шаг уменьшает эту величину.
+\<close>
 lemma jump_free_maximal_exists:
   assumes jf: "jump_free P"
     and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
@@ -165,6 +254,12 @@ proof (induct "rem_steps P s" arbitrary: s rule: less_induct)
   qed
 qed
 
+
+text \<open>
+  Программа без переходов с корректными счётчиками команд всегда
+  завершается: из каждого достижимого состояния есть максимальный
+  прогон.
+\<close>
 lemma jump_free_always_terminates:
   assumes jf: "jump_free P"
     and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
@@ -178,6 +273,12 @@ proof (unfold always_terminates_def, intro allI impI)
     by (rule jump_free_maximal_exists[OF jf pc'])
 qed
 
+
+text \<open>
+  Если из состояния всегда есть завершение и нулевое топливо
+  ограничивает состояние, то состояние терминально. Иначе нашёлся бы
+  максимальный прогон положительной длины.
+\<close>
 lemma run_bound_zero_terminal:
   assumes allterm: "always_terminates P s"
     and bound: "run_bound P s 0"
@@ -201,6 +302,11 @@ proof (rule ccontr)
   then show False by simp
 qed
 
+
+text \<open>
+  Для программы без переходов нулевая граница топлива влечёт
+  терминальность состояния. Это частный случай предыдущей леммы.
+\<close>
 lemma jump_free_run_bound_zero_terminal:
   assumes jf: "jump_free P"
     and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
@@ -208,11 +314,23 @@ lemma jump_free_run_bound_zero_terminal:
   shows "terminal P s"
   by (rule run_bound_zero_terminal[OF jump_free_always_terminates[OF jf pc] bound])
 
+
+text \<open>
+  Терминальное состояние удовлетворяет инварианту \<open>covers_fuel\<close> при
+  любом топливе и любом дереве.
+\<close>
 lemma covers_fuel_terminal:
   assumes "terminal P s"
   shows "covers_fuel fuel P s Sleep W"
   using assms by (cases fuel) simp_all
 
+
+text \<open>
+  Если инвариант выполнен при топливе \<open>Suc n\<close> и состояние не
+  терминально, то подготовленное дерево покрывает последовательности,
+  а дети бодрствующих корней удовлетворяют инварианту с топливом \<open>n\<close>.
+  Это развёртка рекурсивного определения.
+\<close>
 lemma covers_fuel_ready:
   assumes cov: "covers_fuel (Suc n) P s Sleep W"
     and live: "\<not> terminal P s"
@@ -224,6 +342,13 @@ lemma covers_fuel_ready:
           (wt_child (wake_ready P s Sleep W) p))"
   using cov live by (simp add: Let_def)
 
+
+text \<open>
+  Если из состояния всегда есть завершение, дерево открыто и топливо
+  ограничивает состояние, то инвариант \<open>covers_fuel\<close> выполнен.
+  Открытое дерево после подготовки покрывает последовательности, дети
+  бодрствующих корней — листья, и индукция продолжается.
+\<close>
 lemma open_covers_fuel:
   assumes allterm: "always_terminates P s"
     and openW: "wt_open W"
@@ -282,6 +407,11 @@ next
   qed
 qed
 
+
+text \<open>
+  Для программы без переходов открытое дерево удовлетворяет инварианту,
+  если счётчики команд корректны и топливо ограничивает состояние.
+\<close>
 lemma jump_free_open_covers_fuel:
   assumes jf: "jump_free P"
     and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"
@@ -290,6 +420,13 @@ lemma jump_free_open_covers_fuel:
   shows "covers_fuel fuel P s Sleep W"
   by (rule open_covers_fuel[OF jump_free_always_terminates[OF jf pc] openW bound])
 
+
+text \<open>
+  Готовое дерево покрывает состояние с топливом \<open>n\<close>, если оно
+  покрывает последовательности и каждый бодрствующий корень ведёт к
+  дочернему дереву, удовлетворяющему \<open>covers_fuel\<close> с этим топливом.
+  Определение выделяет содержимое инварианта после подготовки дерева.
+\<close>
 definition ready_covers ::
   "nat \<Rightarrow> program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> wtree \<Rightarrow> bool"
 where
@@ -301,11 +438,23 @@ where
           (sleep_update P s (the (next_op P p s)) Sleep)
           (wt_child W p))"
 
+
+text \<open>
+  Инвариант при топливе \<open>Suc n\<close> равносилен тому, что состояние
+  терминально либо подготовленное дерево удовлетворяет
+  \<open>ready_covers\<close> с топливом \<open>n\<close>.
+\<close>
 lemma covers_fuel_Suc_ready:
   "covers_fuel (Suc n) P s Sleep W \<longleftrightarrow>
      terminal P s \<or> ready_covers n P s Sleep (wake_ready P s Sleep W)"
   by (simp add: ready_covers_def Let_def)
 
+
+text \<open>
+  При тех же условиях, что и для открытого покрытия, подготовленное
+  открытое дерево удовлетворяет \<open>ready_covers\<close>, если состояние не
+  терминально.
+\<close>
 lemma open_ready_covers:
   assumes allterm: "always_terminates P s"
     and openW: "wt_open W"
@@ -325,6 +474,12 @@ proof -
   then show ?thesis by (simp add: ready_covers_def)
 qed
 
+
+text \<open>
+  Если готовое дерево удовлетворяет \<open>ready_covers\<close>, то оно покрывает
+  состояние в смысле \<open>tree_covers\<close>: покрытие последовательностями
+  влечёт покрытие бодрствующими корнями.
+\<close>
 lemma ready_covers_imp_tree_covers:
   assumes cov: "ready_covers n P s Sleep W"
   shows "tree_covers P s Sleep W"
@@ -333,6 +488,13 @@ proof -
   show ?thesis by (rule seq_tree_covers_imp_tree_covers[OF seq])
 qed
 
+
+section \<open>Вставка одиночных обращений\<close>
+
+text \<open>
+  Корень дерева после вставки \<open>[r]\<close> либо уже был корнем, либо равен
+  \<open>r\<close>. Одиночная вставка может добавить только этот новый корень.
+\<close>
 lemma wt_roots_insert_singleton_cases:
   assumes root: "p \<in> wt_roots (wt_insert [r] W)"
   shows "p \<in> wt_roots W \<or> p = r"
@@ -369,6 +531,12 @@ next
   qed
 qed
 
+
+text \<open>
+  Бодрствующий корень после вставки \<open>[r]\<close>, отличный от \<open>r\<close>, был
+  бодрствующим корнем и до вставки. Новые бодрствующие корни могут
+  появиться только за счёт самого \<open>r\<close>.
+\<close>
 lemma awake_root_insert_other:
   assumes pin: "p \<in> awake_roots P s Sleep (wt_insert [r] W)"
     and ne: "p \<noteq> r"
@@ -383,6 +551,14 @@ proof -
   show ?thesis using root0 en awake by (simp add: awake_roots_def)
 qed
 
+
+text \<open>
+  Если из состояния всегда есть завершение, топливо достаточно и
+  дерево удовлетворяет \<open>ready_covers\<close>, то после вставки \<open>[r]\<close>
+  инвариант сохраняется. Для нового корня \<open>r\<close> ребёнок становится
+  листом и покрывается как открытое дерево; для остальных корней
+  ребёнок не меняется.
+\<close>
 lemma ready_covers_insert_singleton:
   assumes allterm: "always_terminates P s"
     and bound: "run_bound P s (Suc n)"
@@ -449,6 +625,12 @@ proof -
   show ?thesis using seq kids by (simp add: ready_covers_def)
 qed
 
+
+text \<open>
+  Если все локальные обращения в списке имеют длину один, пакетная
+  вставка \<open>insert_races_at\<close> сохраняет \<open>ready_covers\<close>. Каждая такая
+  вставка — одиночная последовательность.
+\<close>
 lemma ready_covers_insert_races_singletons:
   assumes allterm: "always_terminates P s"
     and bound: "run_bound P s (Suc n)"
@@ -490,6 +672,15 @@ text \<open>
   leave a partial child there.
 \<close>
 
+
+section \<open>Форма посеянного дерева в этой модели\<close>
+
+text \<open>
+  Дерево имеет посеянную форму, если каждый разрешённый процесс вне
+  сна является корнем и его ребёнок — лист. В этой формальной модели
+  посев открытого дерева даёт именно такую форму: листовой ребёнок
+  покрывает все продолжения, поэтому частичные дети не возникают.
+\<close>
 definition seeded_shape ::
   "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> wtree \<Rightarrow> bool"
 where
@@ -497,6 +688,11 @@ where
      (\<forall>p. enabled P p s \<and> p \<notin> Sleep \<longrightarrow>
         p \<in> wt_roots W \<and> wt_child W p = WLeaf)"
 
+
+text \<open>
+  Если ребёнок процесса уже лист, вставка любой последовательности
+  оставляет его листом. Лист при вставке не меняется.
+\<close>
 lemma wt_child_insert_leaf:
   assumes leaf: "wt_child W q = WLeaf"
   shows "wt_child (wt_insert seq W) q = WLeaf"
@@ -547,6 +743,11 @@ next
   qed
 qed
 
+
+text \<open>
+  Вставка последовательности сохраняет посеянную форму: прежние корни
+  остаются корнями, а их листовые дети остаются листьями.
+\<close>
 lemma seeded_shape_insert:
   assumes shape: "seeded_shape P s Sleep W"
   shows "seeded_shape P s Sleep (wt_insert seq W)"
@@ -564,6 +765,10 @@ proof (unfold seeded_shape_def, intro allI impI)
     using root' leaf' by simp
 qed
 
+
+text \<open>
+  Пакетная вставка гонок сохраняет посеянную форму по той же причине.
+\<close>
 lemma seeded_shape_insert_races:
   assumes shape: "seeded_shape P s Sleep W"
   shows "seeded_shape P s Sleep (insert_races_at d rs W)"
@@ -590,6 +795,11 @@ next
   then show ?case by simp
 qed
 
+
+text \<open>
+  Расширение множества сна сохраняет посеянную форму: условие
+  проверяется только для оставшихся бодрствующих процессов.
+\<close>
 lemma seeded_shape_sleep:
   assumes shape: "seeded_shape P s Sleep W"
   shows "seeded_shape P s (insert q Sleep) W"
@@ -601,6 +811,11 @@ proof (unfold seeded_shape_def, intro allI impI)
     using shape ea0 by (simp add: seeded_shape_def)
 qed
 
+
+text \<open>
+  Подготовка открытого дерева даёт посеянную форму: каждый разрешённый
+  бодрствующий процесс становится корнем с листовым ребёнком.
+\<close>
 lemma wake_ready_seeded:
   assumes openW: "wt_open W"
   shows "seeded_shape P s Sleep (wake_ready P s Sleep W)"
@@ -617,6 +832,13 @@ proof (unfold seeded_shape_def, intro allI impI)
     using root leaf by simp
 qed
 
+
+text \<open>
+  Если дерево имеет посеянную форму и \<open>dpor_next\<close> не находит кандидата,
+  то процесс с допустимым номером не может быть разрешён, бодрствовать
+  и ещё не входить в \<open>Done\<close>. Посеянная форма гарантирует, что такой
+  процесс был бы корнем и попал бы в кандидаты.
+\<close>
 lemma seeded_next_none:
   assumes shape: "seeded_shape P s Sleep W"
     and none: "dpor_next P s Sleep W Done = None"
@@ -654,6 +876,11 @@ proof
   then show False using none by simp
 qed
 
+
+text \<open>
+  При посеянной форме отсутствие кандидата означает, что среди ещё не
+  обработанных процессов нет разрешённого бодрствующего.
+\<close>
 lemma seeded_no_candidates:
   assumes shape: "seeded_shape P s Sleep W"
     and none: "dpor_next P s Sleep W Done = None"
@@ -669,6 +896,13 @@ proof (rule ballI)
   then show "\<not> (enabled P p s \<and> p \<notin> Sleep)" using nd by simp
 qed
 
+
+text \<open>
+  При посеянной форме выбор процесса \<open>p\<close> функцией \<open>dpor_next\<close>
+  разбивает список ещё не обработанных процессов так, что префикс
+  перед \<open>p\<close> не содержит разрешённых бодрствующих процессов. Поиск со
+  множествами сна пропускает этот префикс.
+\<close>
 lemma seeded_next_split:
   assumes shape: "seeded_shape P s Sleep W"
     and nxt: "dpor_next P s Sleep W Done = Some p"
@@ -779,6 +1013,18 @@ proof -
   qed
 qed
 
+
+section \<open>Совпадение с поиском со множествами сна\<close>
+
+text \<open>
+  Если рекурсивный поиск из открытого дерева совпадает с поиском со
+  множествами сна, текущее дерево имеет посеянную форму, а счётчик
+  покрывает ещё не обработанные процессы, то первая компонента
+  \<open>dpor_loop\<close> совпадает с \<open>sleep_from\<close>. В отличие от
+  \<open>dpor_loop_eq_sleep\<close>, здесь не нужно предполагать одиночные гонки:
+  посеянная форма сохраняется при любой вставке, а ребёнок остаётся
+  листом и потому открыт.
+\<close>
 lemma dpor_loop_eq_sleep_seeded:
   assumes ih: "\<And>s' Sleep' W' es' C' path' s0'.
       wt_open W' \<Longrightarrow>
@@ -1001,6 +1247,14 @@ next
   qed
 qed
 
+
+text \<open>
+  Если дерево открыто и текущие события получены корректным
+  воспроизведением пути, то первая компонента \<open>dpor_explore\<close>
+  совпадает с \<open>sleep_explore\<close>. Подготовка открытого дерева даёт
+  посеянную форму, после чего применимо равенство циклов. Предположение
+  \<open>singleton_races\<close> здесь не требуется.
+\<close>
 lemma dpor_explore_eq_sleep_open:
   assumes openW: "wt_open W"
     and rep: "replay P s0 clock0 0 path = Some (es, s, C)"
@@ -1066,6 +1320,14 @@ next
   qed
 qed
 
+
+text \<open>
+  Поиск \<open>dpor_search\<close> покрывает каждый класс Мазуркевича, чей
+  максимальный прогон укладывается в топливо. Начальное дерево
+  открыто, поэтому поиск совпадает с поиском со множествами сна,
+  который уже покрывает такие классы. Это итоговое покрытие поиска
+  со вставкой гонок в данной формальной модели.
+\<close>
 theorem dpor_search_covers:
   assumes fuel: "length w \<le> fuel"
     and max: "maximal_run P s w"

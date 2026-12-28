@@ -10,6 +10,18 @@ text \<open>
   step, which is the program counter used by the checker.
 \<close>
 
+text \<open>
+  Теория задаёт обновление sleep set и показывает, что отложенный процесс
+  независим от только что исполненного шага. Поэтому ветвь, где спящий
+  процесс исполняется сразу после этого шага, эквивалентна ветви, где он
+  был выбран раньше.
+\<close>
+
+text \<open>
+  \<open>sleep_update\<close> оставляет процесс спящим, если у него нет следующей
+  операции или его следующая операция независима от только что исполненной.
+  Конфликтующий процесс просыпается.
+\<close>
 definition sleep_update :: "program \<Rightarrow> state \<Rightarrow> op \<Rightarrow> pid set \<Rightarrow> pid set" where
   "sleep_update P s a Sleep =
      {q \<in> Sleep.
@@ -17,30 +29,39 @@ definition sleep_update :: "program \<Rightarrow> state \<Rightarrow> op \<Right
           None \<Rightarrow> True
         | Some b \<Rightarrow> independent_ops b a}"
 
+text \<open>Обновление только сужает sleep set: новые процессы в него не добавляются.\<close>
 lemma sleep_update_subset:
   "sleep_update P s a Sleep \<subseteq> Sleep"
   by (auto simp: sleep_update_def)
 
+text \<open>Пустой sleep set остаётся пустым.\<close>
 lemma sleep_update_empty:
   "sleep_update P s a {} = {}"
   by (simp add: sleep_update_def)
 
+text \<open>Обновление монотонно по исходному sleep set.\<close>
 lemma sleep_update_mono:
   assumes "Sleep \<subseteq> Sleep'"
   shows "sleep_update P s a Sleep \<subseteq> sleep_update P s a Sleep'"
   using assms by (auto simp: sleep_update_def)
 
+text \<open>Завершённый спящий процесс остаётся спящим.\<close>
 lemma sleep_update_finished:
   assumes "q \<in> Sleep" and "next_op P q s = None"
   shows "q \<in> sleep_update P s a Sleep"
   using assms by (simp add: sleep_update_def)
 
+text \<open>
+  Если процесс остался спящим и у него есть следующая операция, эта операция
+  независима от только что исполненной.
+\<close>
 lemma sleep_update_independent:
   assumes "q \<in> sleep_update P s a Sleep"
     and "next_op P q s = Some b"
   shows "independent_ops b a"
   using assms by (simp add: sleep_update_def)
 
+text \<open>Конфликтующий спящий процесс просыпается.\<close>
 lemma sleep_update_wakes_conflict:
   assumes "q \<in> Sleep"
     and "next_op P q s = Some b"
@@ -48,6 +69,7 @@ lemma sleep_update_wakes_conflict:
   shows "q \<notin> sleep_update P s a Sleep"
   using assms by (simp add: sleep_update_def independent_ops_def)
 
+text \<open>Независимый спящий процесс остаётся спящим.\<close>
 lemma sleep_update_keeps_independent:
   assumes "q \<in> Sleep"
     and "next_op P q s = Some b"
@@ -55,6 +77,10 @@ lemma sleep_update_keeps_independent:
   shows "q \<in> sleep_update P s a Sleep"
   using assms by (simp add: sleep_update_def)
 
+text \<open>
+  Отложенный процесс и только что исполненный шаг независимы как шаги:
+  процессы различны, операции независимы.
+\<close>
 lemma sleep_postpones_independent:
   assumes sleep: "q \<in> sleep_update P s a Sleep"
     and np: "next_op P p s = Some a"
@@ -69,12 +95,18 @@ proof -
   then show ?thesis using pq by (simp add: independent_steps_def)
 qed
 
+text \<open>
+  После шага процесса \<open>p\<close> следующая операция другого процесса не меняется.
+\<close>
 lemma sleep_next_op_after:
   assumes pq: "p \<noteq> q"
     and np: "next_op P p s = Some a"
   shows "next_op P q (exec_op p a s) = next_op P q s"
   using pq np by (simp add: next_op_frame)
 
+text \<open>
+  Отложенный разрешённый процесс остаётся разрешённым после независимого шага.
+\<close>
 lemma sleep_enabled_after:
   assumes sleep: "q \<in> sleep_update P s a Sleep"
     and np: "next_op P p s = Some a"
@@ -91,6 +123,10 @@ proof -
     by (rule enabled_frame[OF qp ind np nq enq])
 qed
 
+text \<open>
+  Ромб для отложенного процесса: шаг спящего процесса и только что
+  исполненный шаг можно поменять местами.
+\<close>
 theorem sleep_diamond:
   assumes sleep: "q \<in> sleep_update P s a Sleep"
     and np: "next_op P p s = Some a"
@@ -109,6 +145,10 @@ proof -
     by (rule diamond[OF pq np nq enp enq ind])
 qed
 
+text \<open>
+  Пара \<open>[p, q]\<close>, где \<open>q\<close> остался спящим после \<open>p\<close>, допускает соседнюю
+  перестановку.
+\<close>
 theorem sleep_swap:
   assumes sleep: "q \<in> sleep_update P s a Sleep"
     and np: "next_op P p s = Some a"
@@ -132,6 +172,9 @@ proof -
   then show ?thesis by simp
 qed
 
+text \<open>
+  Такая перестановка даёт эквивалентность трасс \<open>[p, q]\<close> и \<open>[q, p]\<close>.
+\<close>
 theorem sleep_swap_trace_equiv:
   assumes sleep: "q \<in> sleep_update P s a Sleep"
     and np: "next_op P p s = Some a"
@@ -148,6 +191,9 @@ proof -
     by (rule r_into_rtranclp[where r = "adjacent_swap P s", OF adj])
 qed
 
+text \<open>
+  Переставленные запуски отложенной пары дают одно конечное состояние.
+\<close>
 theorem sleep_swap_same_outcome:
   assumes sleep: "q \<in> sleep_update P s a Sleep"
     and np: "next_op P p s = Some a"
@@ -171,6 +217,12 @@ text \<open>
   earlier.
 \<close>
 
+text \<open>
+  Если \<open>q\<close> остался спящим после \<open>p\<close>, продолжение \<open>w @ [p, q] @ v\<close>
+  эквивалентно продолжению \<open>w @ [q, p] @ v\<close>. Поиск, который не выбирает
+  спящий процесс, не теряет этот класс: переставленный порядок принадлежит
+  ветви, где \<open>q\<close> был выбран раньше.
+\<close>
 theorem sleep_postponed_continuation:
   assumes run_w: "run P s0 w = Some s"
     and sleep: "q \<in> sleep_update P s a Sleep"
@@ -197,6 +249,9 @@ proof -
     by (rule r_into_rtranclp[where r = "adjacent_swap P s0", OF adj])
 qed
 
+text \<open>
+  Отложенное продолжение и его перестановка дают одно конечное состояние.
+\<close>
 theorem sleep_postponed_same_outcome:
   assumes run_w: "run P s0 w = Some s"
     and sleep: "q \<in> sleep_update P s a Sleep"

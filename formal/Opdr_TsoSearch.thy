@@ -10,15 +10,50 @@ text \<open>
   grows a buffer, and a flush shrinks a buffer.
 \<close>
 
+text \<open>
+  Файл задаёт поиск в глубину со sleep-множествами для программ TSO.
+  Сначала фиксируется порядок акторов: процессы, затем акторы сброса,
+  как в проверщике. Затем вводится мера состояния: удвоенное число
+  оставшихся инструкций плюс суммарный размер буферов. Для программ
+  без переходов каждый шаг уменьшает меру, поэтому длина прогона
+  ограничена. После этого определяются взаимные функции
+  \<open>tso_sleep_explore\<close> и \<open>tso_sleep_from\<close> и доказывается, что найденные
+  трассы исполнимы и максимальны, а множество найденных трасс
+  монотонно по топливу.
+\<close>
+
+section \<open>Порядок акторов\<close>
+
+text \<open>
+  Список всех акторов программы: сначала процессы \<open>AProc 0\<close>, \ldots,
+  \<open>AProc (n_procs P - 1)\<close>, затем акторы сброса в том же порядке.
+  Этот порядок совпадает с порядком обхода проверщика и задаёт ранги.
+\<close>
+
 definition tso_actor_order :: "program \<Rightarrow> tactor list" where
   "tso_actor_order P = map AProc [0..<n_procs P] @ map AFlush [0..<n_procs P]"
+
+text \<open>
+  Хвост порядка акторов, начиная с позиции \<open>k\<close>. Определение нужно,
+  чтобы описывать обход, который уже прошёл первые \<open>k\<close> акторов.
+\<close>
 
 definition tso_actors_from :: "program \<Rightarrow> nat \<Rightarrow> tactor list" where
   "tso_actors_from P k = drop k (tso_actor_order P)"
 
+text \<open>
+  Длина порядка акторов равна \<open>tso_n_actors P\<close>, то есть удвоенному
+  числу процессов. Лемма связывает список обхода с числом акторов.
+\<close>
+
 lemma tso_actor_order_length:
   "length (tso_actor_order P) = tso_n_actors P"
   by (simp add: tso_actor_order_def tso_n_actors_def)
+
+text \<open>
+  Элемент порядка с индексом \<open>k\<close> совпадает с актором ранга \<open>k\<close>.
+  Лемма позволяет переходить от позиции в списке к рангу актора.
+\<close>
 
 lemma tso_actor_order_nth:
   assumes "k < tso_n_actors P"
@@ -35,9 +70,20 @@ next
     using False by (simp add: tso_actor_order_def tso_actor_of_rank_def nth_append)
 qed
 
+text \<open>
+  Хвост с нулевой позиции совпадает со всем порядком акторов. Это
+  начальный случай обхода полного списка.
+\<close>
+
 lemma tso_actors_from_zero:
   "tso_actors_from P 0 = tso_actor_order P"
   by (simp add: tso_actors_from_def)
+
+text \<open>
+  Если \<open>k\<close> меньше числа акторов, хвост с позиции \<open>k\<close> начинается с
+  актора ранга \<open>k\<close> и продолжается хвостом с позиции \<open>Suc k\<close>. Лемма
+  раскладывает список обхода на голову и остаток.
+\<close>
 
 lemma tso_actors_from_Suc:
   assumes "k < tso_n_actors P"
@@ -59,9 +105,20 @@ proof -
     using assms by (simp add: tso_actors_from_def tso_actor_order_nth)
 qed
 
+text \<open>
+  Хвост, начинающийся сразу после последнего актора, пуст. Лемма
+  завершает разбор списка обхода.
+\<close>
+
 lemma tso_actors_from_all:
   "k = tso_n_actors P \<Longrightarrow> tso_actors_from P k = []"
   by (simp add: tso_actors_from_def tso_actor_order_length)
+
+text \<open>
+  Разрешённый актор имеет ранг меньше числа акторов программы.
+  Лемма гарантирует, что разрешённый актор встречается в порядке
+  обхода.
+\<close>
 
 lemma tso_enabled_imp_rank_bound:
   assumes "tso_enabled P actor s"
@@ -80,19 +137,50 @@ proof -
   then show ?thesis by (rule tso_actor_rank_bound)
 qed
 
+section \<open>Мера для программ без переходов\<close>
+
+text \<open>
+  Суммарное число ещё не выполненных инструкций всех процессов:
+  длина кода минус текущий программный счётчик. Величина входит в
+  меру, которая ограничивает длину прогона без переходов.
+\<close>
+
 definition tso_rem_instr :: "program \<Rightarrow> tso_state \<Rightarrow> nat" where
   "tso_rem_instr P s = (\<Sum>p < n_procs P. length (code P p) - tpc_of s p)"
+
+text \<open>
+  Суммарная длина буферов записи всех процессов. Сброс уменьшает эту
+  величину, а запись может её увеличить.
+\<close>
 
 definition tso_buf_measure :: "program \<Rightarrow> tso_state \<Rightarrow> nat" where
   "tso_buf_measure P s = (\<Sum>p < n_procs P. length (tbuf_of s p))"
 
+text \<open>
+  Мера состояния: удвоенное число оставшихся инструкций плюс размер
+  буферов. Коэффициент 2 нужен потому, что запись тратит инструкцию и
+  может увеличить буфер на единицу.
+\<close>
+
 definition tso_measure :: "program \<Rightarrow> tso_state \<Rightarrow> nat" where
   "tso_measure P s = 2 * tso_rem_instr P s + tso_buf_measure P s"
+
+text \<open>
+  Если у процесса есть следующая операция, она принадлежит коду этого
+  процесса. Лемма нужна, чтобы из отсутствия переходов в программе
+  заключить, что текущая операция не является переходом.
+\<close>
 
 lemma tso_next_in_code:
   assumes "tso_next_op P p s = Some a"
   shows "a \<in> set (code P p)"
   using assms by (auto simp: tso_next_op_some_iff)
+
+text \<open>
+  В программе без переходов выполнение операции процесса увеличивает
+  его программный счётчик ровно на единицу. Лемма используется при
+  доказательстве убывания меры.
+\<close>
 
 lemma tso_jump_free_exec_pc:
   assumes jf: "jump_free P" and nop: "tso_next_op P p s = Some a"
@@ -102,6 +190,12 @@ proof -
   then have "\<forall>r t. a \<noteq> JumpIfZero r t" using jf by (auto simp: jump_free_def)
   then show ?thesis by (cases a) auto
 qed
+
+text \<open>
+  Если программные счётчики не превосходят длин кода, то после шага
+  без переходов это ограничение сохраняется. Инвариант нужен, чтобы
+  мера оставалась корректной вдоль прогона.
+\<close>
 
 lemma tso_jump_free_step_pc_bound:
   assumes jf: "jump_free P"
@@ -126,6 +220,11 @@ next
   then show ?thesis using pc by simp
 qed
 
+text \<open>
+  Длина буфера одного процесса не превосходит суммарной меры буферов.
+  Лемма нужна при переписывании меры после изменения одного буфера.
+\<close>
+
 lemma tso_buf_length_le:
   assumes p: "p < n_procs P"
   shows "length (tbuf_of s p) \<le> tso_buf_measure P s"
@@ -135,6 +234,12 @@ proof -
     using p by (simp add: tso_buf_measure_def sum.remove)
   then show ?thesis by simp
 qed
+
+text \<open>
+  Если шаг меняет буфер только процесса \<open>p\<close>, новая мера буферов равна
+  старой минус прежняя длина буфера \<open>p\<close> плюс новая длина. Лемма
+  сводит изменение суммы к изменению одного слагаемого.
+\<close>
 
 lemma tso_buf_measure_other:
   assumes "\<forall>q < n_procs P. q \<noteq> p \<longrightarrow> tbuf_of s' q = tbuf_of s q"
@@ -153,6 +258,14 @@ proof -
     using assms(1) by (intro sum.cong) auto
   show ?thesis using split split' same by simp
 qed
+
+text \<open>
+  В программе без переходов любой шаг строго уменьшает меру.
+  Процессный шаг уменьшает число оставшихся инструкций; даже если
+  запись увеличивает буфер, удвоенное уменьшение инструкций
+  перекрывает этот рост. Сброс не меняет инструкции и уменьшает
+  буфер.
+\<close>
 
 lemma tso_measure_step:
   assumes jf: "jump_free P"
@@ -244,6 +357,12 @@ next
   then show ?thesis using rem by (simp add: tso_measure_def)
 qed
 
+text \<open>
+  В программе без переходов длина любого исполнимого прогона не
+  превосходит меры исходного состояния. Теорема даёт достаточное
+  топливо для полного обхода таких программ.
+\<close>
+
 theorem tso_jump_free_run_bounded:
   assumes jf: "jump_free P"
     and run: "tso_run P s w = Some s'"
@@ -267,9 +386,27 @@ next
   ultimately show ?case by simp
 qed
 
+text \<open>
+  В начальном состоянии программные счётчики равны нулю и потому не
+  превосходят длин кода. Лемма даёт инвариант меры для запуска из
+  \<open>initial_tso_state\<close>.
+\<close>
+
 lemma tso_pc_bound_initial:
   "\<forall>q < n_procs P. tpc_of initial_tso_state q \<le> length (code P q)"
   by (simp add: initial_tso_state_def)
+
+section \<open>Поиск со sleep-множествами\<close>
+
+text \<open>
+  Взаимный поиск со sleep-множествами. \<open>tso_sleep_explore\<close> при
+  нулевом топливе и в терминальном состоянии возвращает пустую
+  трассу; иначе вызывает \<open>tso_sleep_from\<close> по полному порядку акторов.
+  \<open>tso_sleep_from\<close> пропускает запрещённых и спящих акторов, а для
+  разрешённого бодрствующего актора рекурсивно исследует ребёнка с
+  обновлённым sleep-множеством и затем продолжает обход, добавив
+  актора в sleep-множество родителя.
+\<close>
 
 fun tso_sleep_explore ::
   "nat \<Rightarrow> program \<Rightarrow> tso_state \<Rightarrow> tactor set \<Rightarrow> tactor list set"
@@ -289,15 +426,32 @@ where
         \<union> tso_sleep_from fuel P s (insert actor Sleep) actors
       else tso_sleep_from fuel P s Sleep actors)"
 
+text \<open>
+  В терминальном состоянии поиск возвращает множество из одной
+  пустой трассы при любом топливе. Это базовый случай обхода.
+\<close>
+
 lemma tso_sleep_explore_terminal:
   assumes "tso_terminal P s"
   shows "tso_sleep_explore fuel P s Sleep = {[]}"
   by (cases fuel) (simp_all add: assms)
 
+text \<open>
+  Если актор разрешён, исполнение последовательности, начинающейся с
+  него, совпадает с исполнением хвоста из состояния после шага. Лемма
+  склеивает шаг поиска с продолжением прогона.
+\<close>
+
 lemma tso_run_cons_enabled:
   assumes "tso_enabled P actor s"
   shows "tso_run P s (actor # w) = tso_run P (tso_exec P actor s) w"
   using tso_enabled_step_exec[OF assms] by simp
+
+text \<open>
+  Если актор запрещён или спит, обход списка начинается со следующего
+  актора без изменения sleep-множества. Лемма раскрывает отрицательную
+  ветвь \<open>tso_sleep_from\<close>.
+\<close>
 
 lemma tso_sleep_from_skip:
   assumes neg: "\<not> (tso_enabled P actor s \<and> actor \<notin> Sleep)"
@@ -318,6 +472,13 @@ proof -
   then show ?thesis .
 qed
 
+text \<open>
+  Если актор разрешён и бодрствует, обход объединяет продолжения
+  через этого актора с обходом остальных акторов после добавления его
+  в sleep-множество. Лемма раскрывает положительную ветвь
+  \<open>tso_sleep_from\<close>.
+\<close>
+
 lemma tso_sleep_from_take:
   assumes en: "tso_enabled P actor s" and awake: "actor \<notin> Sleep"
   shows "tso_sleep_from fuel P s Sleep (actor # actors) =
@@ -334,6 +495,12 @@ proof -
     by simp
   then show ?thesis using en awake by simp
 qed
+
+text \<open>
+  Если все трассы рекурсивного поиска исполнимы, то и трассы обхода
+  списка акторов исполнимы. Лемма служит шагом индукции для
+  \<open>tso_sleep_explore_run\<close>.
+\<close>
 
 lemma tso_sleep_from_run:
   assumes ih: "\<And>P s Sleep w. w \<in> tso_sleep_explore fuel P s Sleep \<Longrightarrow> tso_run P s w \<noteq> None"
@@ -384,6 +551,11 @@ next
   qed
 qed
 
+text \<open>
+  Каждая трасса, возвращённая поиском, исполнима из исходного
+  состояния. Поиск не порождает недопустимых последовательностей.
+\<close>
+
 lemma tso_sleep_explore_run:
   "w \<in> tso_sleep_explore fuel P s Sleep \<Longrightarrow> tso_run P s w \<noteq> None"
 proof (induct fuel arbitrary: P s Sleep w)
@@ -407,6 +579,12 @@ next
       by (rule tso_sleep_from_run[OF ih \<open>w \<in> tso_sleep_from fuel P s Sleep (tso_actor_order P)\<close>])
   qed
 qed
+
+text \<open>
+  Если рекурсивный поиск возвращает только прогоны, заканчивающиеся
+  в терминальном состоянии, то же верно для обхода списка акторов.
+  Лемма служит шагом индукции максимальности.
+\<close>
 
 lemma tso_sleep_from_maximal:
   assumes ih: "\<And>P s Sleep w. w \<in> tso_sleep_explore fuel P s Sleep \<Longrightarrow>
@@ -459,6 +637,11 @@ next
   qed
 qed
 
+text \<open>
+  Каждая найденная трасса исполнима и приводит в терминальное
+  состояние. Поиск возвращает только завершённые исполнения.
+\<close>
+
 lemma tso_sleep_explore_maximal:
   "w \<in> tso_sleep_explore fuel P s Sleep \<Longrightarrow>
      \<exists>s'. tso_run P s w = Some s' \<and> tso_terminal P s'"
@@ -498,14 +681,33 @@ next
   qed
 qed
 
+text \<open>
+  Максимальный прогон: последовательность исполнима и приводит в
+  терминальное состояние, где ни один актор не разрешён. Определение
+  нужно, чтобы формулировать покрытие классов Мазуркевича.
+\<close>
+
 definition tso_maximal_run :: "program \<Rightarrow> tso_state \<Rightarrow> tactor list \<Rightarrow> bool" where
   "tso_maximal_run P s w \<longleftrightarrow>
      (\<exists>s'. tso_run P s w = Some s' \<and> tso_terminal P s')"
+
+text \<open>
+  Каждая трасса поиска является максимальным прогоном. Лемма
+  переписывает предыдущий результат через \<open>tso_maximal_run\<close>.
+\<close>
 
 lemma tso_sleep_explore_maximal_run:
   assumes "w \<in> tso_sleep_explore fuel P s Sleep"
   shows "tso_maximal_run P s w"
   using tso_sleep_explore_maximal[OF assms] by (auto simp: tso_maximal_run_def)
+
+section \<open>Монотонность топлива\<close>
+
+text \<open>
+  Если рекурсивный поиск монотонен по топливу, то и обход списка
+  акторов монотонен. Лемма служит шагом индукции для монотонности
+  \<open>tso_sleep_explore\<close>.
+\<close>
 
 lemma tso_sleep_from_fuel_mono:
   assumes ih: "\<And>s Sleep.
@@ -552,6 +754,11 @@ next
   qed
 qed
 
+text \<open>
+  Увеличение топлива на единицу не теряет уже найденные трассы.
+  Большее топливо может лишь добавить более длинные прогоны.
+\<close>
+
 lemma tso_sleep_explore_fuel_mono:
   "tso_sleep_explore fuel P s Sleep \<subseteq> tso_sleep_explore (Suc fuel) P s Sleep"
 proof (induct fuel arbitrary: P s Sleep)
@@ -579,6 +786,12 @@ next
   qed
 qed
 
+text \<open>
+  Если \<open>fuel \<le> fuel'\<close>, множество трасс при топливе \<open>fuel\<close>
+  содержится в множестве при топливе \<open>fuel'\<close>. Лемма обобщает
+  монотонность на произвольное увеличение топлива.
+\<close>
+
 lemma tso_sleep_explore_fuel_le:
   assumes "fuel \<le> fuel'"
   shows "tso_sleep_explore fuel P s Sleep \<subseteq> tso_sleep_explore fuel' P s Sleep"
@@ -599,6 +812,13 @@ next
     by (rule tso_sleep_explore_fuel_mono)
   ultimately show ?case using \<open>fuel' = Suc fuel''\<close> by blast
 qed
+
+text \<open>
+  В программе без переходов нетерминальное состояние с корректными
+  счётчиками имеет положительную меру: существует разрешённый шаг,
+  который строго уменьшает меру. Лемма показывает, что нулевая мера
+  возможна только в терминальном состоянии.
+\<close>
 
 lemma tso_nonterminal_measure_pos:
   assumes jf: "jump_free P"

@@ -16,10 +16,41 @@ text \<open>
   Mazurkiewicz class whose maximal run fits in the fuel.
 \<close>
 
+text \<open>
+  Обзор файла. Сначала вводятся отложенность прогона сном
+  \<open>sleep_postponed\<close> и оставшееся исходное условие \<open>remaining_source\<close>:
+  бодрствующие корни должны начинать каждый прогон, который сон ещё не
+  отложил. Затем задаются поиск гонок \<open>race_items\<close>, вставка обращений
+  в текущий узел \<open>insert_races_at\<close> и поиск \<open>dpor_explore\<close>, который
+  возвращает найденные трассы и список гонок. Доказывается, что
+  найденные трассы являются максимальными прогонами. Во второй половине
+  условие \<open>singleton_races\<close> требует, чтобы каждое обращение имело
+  длину один. Тогда вставка не портит открытость детей, поиск совпадает
+  с поиском со множествами сна и покрывает классы Мазуркевича, чей
+  максимальный прогон укладывается в топливо.
+\<close>
+
+
+section \<open>Отложенные прогоны и оставшееся исходное условие\<close>
+
+text \<open>
+  Прогон \<open>w\<close> отложен сном, если существует спящий процесс \<open>q\<close> и
+  эквивалентная трасса, начинающаяся с \<open>q\<close>. Такой прогон уже
+  представлен спящим процессом: поиск не обязан начинать его
+  бодрствующим корнем.
+\<close>
 definition sleep_postponed :: "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> pid list \<Rightarrow> bool" where
   "sleep_postponed P s Sleep w \<longleftrightarrow>
      (\<exists>q\<in>Sleep. \<exists>w'. trace_equiv P s w w' \<and> w' \<noteq> [] \<and> hd w' = q)"
 
+
+text \<open>
+  Множество \<open>S\<close> удовлетворяет оставшемуся исходному условию, если
+  каждый непустой прогон либо отложен сном, либо эквивалентен трассе,
+  которая начинается с бодрствующего процесса из \<open>S\<close>. После того как
+  часть процессов ушла в сон, от бодрствующих корней требуется
+  покрывать только ещё не отложенные прогоны.
+\<close>
 definition remaining_source :: "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> pid set \<Rightarrow> bool" where
   "remaining_source P s Sleep S \<longleftrightarrow>
      (\<forall>w. run P s w \<noteq> None \<longrightarrow> w \<noteq> [] \<longrightarrow>
@@ -27,9 +58,21 @@ definition remaining_source :: "program \<Rightarrow> state \<Rightarrow> pid se
         (\<exists>p\<in>S. p \<notin> Sleep \<and>
            (\<exists>w'. trace_equiv P s w w' \<and> w' \<noteq> [] \<and> hd w' = p)))"
 
+
+text \<open>
+  Объединение бодрствующей части \<open>S\<close> со множеством сна: процессы из
+  \<open>S\<close>, которые не спят, вместе со всеми спящими процессами. Через это
+  множество оставшееся исходное условие сводится к обычному исходному
+  множеству.
+\<close>
 definition sleep_union :: "pid set \<Rightarrow> pid set \<Rightarrow> pid set" where
   "sleep_union S Sleep = {p \<in> S. p \<notin> Sleep} \<union> Sleep"
 
+
+text \<open>
+  Если непустой прогон начинается со спящего процесса, то он отложен
+  сном: сам прогон эквивалентен себе и начинается с этого процесса.
+\<close>
 lemma sleep_postponed_hd:
   assumes qS: "q \<in> Sleep" and nonempty: "w \<noteq> []" and hd: "hd w = q"
   shows "sleep_postponed P s Sleep w"
@@ -44,15 +87,31 @@ proof -
   qed
 qed
 
+
+text \<open>
+  При пустом множестве сна оставшееся исходное условие совпадает с
+  обычным исходным множеством: откладывать нечего.
+\<close>
 lemma remaining_source_empty_sleep:
   "remaining_source P s {} S \<longleftrightarrow> source_set P s S"
   by (auto simp: remaining_source_def sleep_postponed_def source_set_def)
 
+
+text \<open>
+  Оставшееся исходное условие монотонно: если оно выполнено для \<open>S\<close>
+  и \<open>S\<close> содержится в \<open>T\<close>, то оно выполнено и для \<open>T\<close>.
+\<close>
 lemma remaining_source_mono:
   assumes src: "remaining_source P s Sleep S" and sub: "S \<subseteq> T"
   shows "remaining_source P s Sleep T"
   using src sub by (auto simp: remaining_source_def)
 
+
+text \<open>
+  Обычное исходное множество удовлетворяет оставшемуся исходному
+  условию при любом сне. Если выбранный стартовый процесс спит, прогон
+  отложен; иначе он начинается бодрствующим процессом из множества.
+\<close>
 lemma source_set_remaining:
   assumes src: "source_set P s S"
   shows "remaining_source P s Sleep S"
@@ -76,6 +135,12 @@ proof (unfold remaining_source_def, intro allI impI)
   qed
 qed
 
+
+text \<open>
+  Оставшееся исходное условие для \<open>S\<close> равносильно тому, что
+  \<open>sleep_union S Sleep\<close> является исходным множеством. Спящие процессы
+  закрывают отложенные прогоны, а бодрствующая часть \<open>S\<close> — остальные.
+\<close>
 lemma remaining_source_iff_source_union:
   "remaining_source P s Sleep S \<longleftrightarrow> source_set P s (sleep_union S Sleep)"
 proof
@@ -132,20 +197,43 @@ next
   qed
 qed
 
+
+text \<open>
+  Множество всех разрешённых процессов удовлетворяет оставшемуся
+  исходному условию: оно является исходным множеством, а исходное
+  множество влечёт оставшееся условие.
+\<close>
 lemma enabled_remaining_source:
   "remaining_source P s Sleep {p. enabled P p s}"
   by (rule source_set_remaining[OF enabled_source_set])
 
+
+text \<open>
+  Добавление процесса в множество сохраняет оставшееся исходное
+  условие. Это частный случай монотонности.
+\<close>
 lemma remaining_source_insert:
   assumes "remaining_source P s Sleep S"
   shows "remaining_source P s Sleep (insert p S)"
   by (rule remaining_source_mono[OF assms]) blast
 
+
+text \<open>
+  Если \<open>S\<close> — исходное множество, то оно удовлетворяет оставшемуся
+  условию и после добавления процесса в сон. Исходное множество
+  покрывает все прогоны, поэтому расширение сна его не ломает.
+\<close>
 lemma remaining_after_sleep:
   assumes "source_set P s S"
   shows "remaining_source P s (insert p Sleep) S"
   by (rule source_set_remaining[OF assms])
 
+
+text \<open>
+  В начальном состоянии программы \<open>prog_conflict_writes\<close> разрешены
+  в точности процессы 0 и 1. Лемма нужна, чтобы получить исходное
+  множество \<open>{0, 1}\<close>.
+\<close>
 lemma conflict_writes_enabled_set:
   "{p. enabled prog_conflict_writes p initial_state} = {0, 1}"
 proof (rule set_eqI)
@@ -171,6 +259,14 @@ proof (rule set_eqI)
   qed
 qed
 
+
+text \<open>
+  В начальном состоянии \<open>prog_conflict_writes\<close> множество \<open>{1}\<close>
+  удовлетворяет оставшемуся исходному условию при сне \<open>{0}\<close>.
+  Объединение \<open>{1}\<close> и \<open>{0}\<close> даёт исходное множество \<open>{0, 1}\<close>.
+  Это согласуется с тем, что одно \<open>{1}\<close> исходным множеством не
+  является: класс, начинающийся с процесса 0, уже отложен сном.
+\<close>
 theorem conflict_writes_remaining_source:
   "remaining_source prog_conflict_writes initial_state {0} {1}"
 proof -
@@ -189,19 +285,48 @@ proof -
     by (simp add: remaining_source_iff_source_union)
 qed
 
+
+section \<open>Гонки, вставка обращений и выбор следующего процесса\<close>
+
+text \<open>
+  Список гонок текущего шага: для каждого индекса, где \<open>next_race\<close>
+  видит гонку процесса \<open>q\<close> с операцией \<open>a\<close>, записывается пара из
+  индекса и последовательности обращения. Поиск вставляет эти
+  обращения в дерево пробуждения.
+\<close>
 definition race_items :: "vc_event list \<Rightarrow> pid \<Rightarrow> op \<Rightarrow> (nat \<times> pid list) list" where
   "race_items es q a =
      map (\<lambda>i. (i, reversal_seq es i q))
        (filter (\<lambda>i. next_race es i q a) [0..<length es])"
 
+
+text \<open>
+  Вставка в дерево тех обращений из списка, чей индекс равен глубине
+  \<open>d\<close>. Обращения с другим индексом пропускаются: они относятся к
+  предкам и будут вставлены выше. Так гонка, найденная под текущим
+  узлом, попадает в текущее дерево, а более длинный возврат оставляет
+  частичное дочернее дерево.
+\<close>
 fun insert_races_at :: "nat \<Rightarrow> (nat \<times> pid list) list \<Rightarrow> wtree \<Rightarrow> wtree" where
   "insert_races_at _ [] W = W"
 | "insert_races_at d (r # rs) W =
      insert_races_at d rs (if fst r = d then wt_insert (snd r) W else W)"
 
+
+text \<open>
+  Из списка гонок оставляются только те, чей индекс не равен текущей
+  глубине \<open>d\<close>. Эти гонки нужно передать предку: они обнаружены ниже,
+  но относятся к более раннему узлу.
+\<close>
 definition ancestor_races :: "nat \<Rightarrow> (nat \<times> pid list) list \<Rightarrow> (nat \<times> pid list) list" where
   "ancestor_races d rs = filter (\<lambda>r. fst r \<noteq> d) rs"
 
+
+text \<open>
+  Следующий процесс для обхода: первый в порядке \<open>proc_order\<close>, который
+  ещё не входит в \<open>Done\<close>, разрешён, не спит и является корнем дерева.
+  Если такого процесса нет, возвращается \<open>None\<close>.
+\<close>
 definition dpor_next ::
   "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> wtree \<Rightarrow> pid set \<Rightarrow> pid option" where
   "dpor_next P s Sleep W Done =
@@ -210,6 +335,13 @@ definition dpor_next ::
         [] \<Rightarrow> None
       | p # _ \<Rightarrow> Some p)"
 
+
+text \<open>
+  Расширение списка событий и часов одним шагом процесса \<open>p\<close> с
+  операцией \<open>a\<close>. Новое событие получает следующий номер времени и
+  векторные часы после \<open>clock_step\<close>. Поиск передаёт обновлённые
+  события и часы в рекурсивный вызов.
+\<close>
 definition extend_event ::
   "pid \<Rightarrow> op \<Rightarrow> vc_event list \<Rightarrow> clock_state \<Rightarrow> vc_event list \<times> clock_state" where
   "extend_event p a es C =
@@ -217,6 +349,11 @@ definition extend_event ::
           stp = clock_step p a t C
       in (es @ [VcEvent p a t (snd stp)], fst stp))"
 
+
+text \<open>
+  Вставка гонок только расширяет множество корней. Каждая локальная
+  вставка добавляет голову обращения и не удаляет прежние корни.
+\<close>
 lemma insert_races_at_mono_roots:
   "wt_roots W \<subseteq> wt_roots (insert_races_at d rs W)"
 proof (induct rs arbitrary: W)
@@ -244,11 +381,22 @@ next
   then show ?case using unfold by simp
 qed
 
+
+text \<open>
+  Если корни дерева удовлетворяют оставшемуся исходному условию, то
+  после вставки гонок они тоже ему удовлетворяют: множество корней
+  только растёт.
+\<close>
 lemma insert_races_at_remaining:
   assumes "remaining_source P s Sleep (wt_roots W)"
   shows "remaining_source P s Sleep (wt_roots (insert_races_at d rs W))"
   by (rule remaining_source_mono[OF assms insert_races_at_mono_roots])
 
+
+text \<open>
+  Если индекс \<open>i\<close> задаёт следующую гонку, то пара из этого индекса и
+  соответствующего обращения входит в \<open>race_items\<close>.
+\<close>
 lemma race_items_reversal:
   assumes race: "next_race es i q a" and i: "i < length es"
   shows "(i, reversal_seq es i q) \<in> set (race_items es q a)"
@@ -259,6 +407,12 @@ proof -
   then show ?thesis by (auto simp: race_items_def)
 qed
 
+
+text \<open>
+  Если \<open>dpor_next\<close> возвращает процесс \<open>p\<close>, то \<open>p\<close> является корнем,
+  разрешён, не спит и ещё не входит в \<open>Done\<close>. Это свойства выбранного
+  кандидата.
+\<close>
 lemma dpor_next_some_root:
   assumes nxt: "dpor_next P s Sleep W Done = Some p"
   shows "p \<in> wt_roots W \<and> enabled P p s \<and> p \<notin> Sleep \<and> p \<notin> Done"
@@ -280,6 +434,20 @@ proof -
   then show ?thesis by simp
 qed
 
+
+section \<open>Поиск со вставкой гонок\<close>
+
+text \<open>
+  Поиск со вставкой гонок. Функция \<open>dpor_explore\<close> в терминальном
+  состоянии возвращает пустую трассу и пустой список гонок. Иначе она
+  готовит дерево через \<open>wake_ready\<close> и обходит корни функцией
+  \<open>dpor_loop\<close>. Для выбранного процесса поиск находит гонки текущего
+  шага, вставляет локальные обращения, расширяет события и часы,
+  рекурсивно исследует ребёнка, вставляет возвращённые локальные
+  гонки и передаёт предкам негоночные обращения. После исследования
+  процесс добавляется в сон. Результат — пара из множества трасс и
+  списка гонок.
+\<close>
 fun dpor_explore ::
   "nat \<Rightarrow> program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> wtree \<Rightarrow> vc_event list \<Rightarrow> clock_state \<Rightarrow>
     pid list set \<times> (nat \<times> pid list) list"
@@ -311,10 +479,24 @@ where
            in ((#) p ` fst rec \<union> fst rest,
                found @ ancestor_races (length es) (snd rec) @ snd rest)))"
 
+
+text \<open>
+  Поиск из начального состояния: первая компонента \<open>dpor_explore\<close> с
+  пустым сном, пустым деревом, пустым списком событий и нулевыми
+  часами. Это множество трасс, которые находит поиск со вставкой
+  гонок.
+\<close>
 definition dpor_search ::
   "nat \<Rightarrow> program \<Rightarrow> state \<Rightarrow> pid list set" where
   "dpor_search fuel P s =
      fst (dpor_explore fuel P s {} wt_empty [] clock0)"
+
+
+text \<open>
+  Технические развёртки поиска: терминальное состояние, нулевой
+  счётчик цикла и оба исхода \<open>dpor_next\<close>. Они нужны, чтобы в
+  доказательствах явно раскрывать определения.
+\<close>
 
 lemma dpor_explore_terminal:
   assumes fin: "terminal P s"
@@ -327,15 +509,25 @@ next
   then show ?thesis using fin by simp
 qed
 
+
+text \<open>При нулевом счётчике цикл возвращает пустое множество трасс и пустой список гонок.\<close>
 lemma dpor_loop_zero:
   "dpor_loop 0 fuel P s Sleep W es C Done = ({}, [])"
   by simp
 
+
+text \<open>Если \<open>dpor_next\<close> не находит кандидата, цикл сразу завершается пустым результатом.\<close>
 lemma dpor_loop_none:
   assumes "dpor_next P s Sleep W Done = None"
   shows "dpor_loop (Suc n) fuel P s Sleep W es C Done = ({}, [])"
   using assms by simp
 
+
+text \<open>
+  Развёртка шага цикла, когда \<open>dpor_next\<close> выбирает процесс \<open>p\<close>:
+  находятся гонки, обновляется дерево, исследуется ребёнок и затем
+  братья со сном.
+\<close>
 lemma dpor_loop_some:
   assumes nxt: "dpor_next P s Sleep W Done = Some p"
   shows "dpor_loop (Suc n) fuel P s Sleep W es C Done =
@@ -354,6 +546,13 @@ lemma dpor_loop_some:
          found @ ancestor_races (length es) (snd rec) @ snd rest))"
   using nxt by simp
 
+
+text \<open>
+  Если рекурсивный поиск возвращает только успешные прогоны, то и
+  цикл возвращает только успешные прогоны из текущего состояния.
+  Выбранный процесс разрешён, поэтому шаг продолжается прогоном
+  ребёнка.
+\<close>
 lemma dpor_loop_run:
   assumes ih: "\<And>s' Sleep' W' es' C' w.
       w \<in> fst (dpor_explore fuel P s' Sleep' W' es' C') \<Longrightarrow>
@@ -426,6 +625,11 @@ next
   qed
 qed
 
+
+text \<open>
+  Каждая трасса, найденная \<open>dpor_explore\<close>, является успешным прогоном
+  из текущего состояния. Индукция по топливу сводит шаг к циклу.
+\<close>
 lemma dpor_explore_run:
   assumes mem: "w \<in> fst (dpor_explore fuel P s Sleep W es C)"
   shows "run P s w \<noteq> None"
@@ -474,11 +678,22 @@ next
   qed
 qed
 
+
+text \<open>
+  Каждая трасса из \<open>dpor_search\<close> является успешным прогоном из
+  начального состояния.
+\<close>
 lemma dpor_search_run:
   assumes "w \<in> dpor_search fuel P s"
   shows "run P s w \<noteq> None"
   using assms by (simp add: dpor_search_def dpor_explore_run)
 
+
+text \<open>
+  Если дерево открыто и сон пуст, то корни подготовленного дерева
+  удовлетворяют оставшемуся исходному условию: все разрешённые
+  процессы становятся корнями, а они образуют исходное множество.
+\<close>
 lemma wake_ready_open_remaining:
   assumes openW: "wt_open W" and sleep0: "Sleep = {}"
   shows "remaining_source P s Sleep (wt_roots (wake_ready P s Sleep W))"
@@ -506,6 +721,14 @@ proof -
   then show ?thesis by (rule source_set_remaining)
 qed
 
+
+text \<open>
+  Если корни удовлетворяют оставшемуся исходному условию, то после
+  вставки списка \<open>race_items\<close> они тоже ему удовлетворяют.
+  Дополнительные посылки о гонке и глубине отмечают предполагаемое
+  применение, а само доказательство опирается на монотонность корней
+  при вставке.
+\<close>
 lemma race_insert_preserves_remaining:
   assumes rem: "remaining_source P s Sleep (wt_roots W)"
     and race: "next_race es i q a"
@@ -515,12 +738,24 @@ lemma race_insert_preserves_remaining:
       (wt_roots (insert_races_at d (race_items es q a) W))"
   by (rule insert_races_at_remaining[OF rem])
 
+
+text \<open>
+  Если обращение начинается с процесса \<open>p\<close> и дерево является узлом,
+  то после вставки этого обращения \<open>p\<close> становится корнем.
+\<close>
 lemma reversal_insert_root:
   assumes seq: "reversal_seq es i q = p # rest"
     and node: "W = WNode ch"
   shows "p \<in> wt_roots (wt_insert (reversal_seq es i q) W)"
   using seq node by (simp add: wt_roots_def)
 
+
+text \<open>
+  Если оставшееся исходное условие выполнено, прогон успешен, непуст
+  и не отложен сном, то существует бодрствующий процесс из множества,
+  с которого начинается эквивалентная трасса. Это рабочая форма
+  определения \<open>remaining_source\<close>.
+\<close>
 lemma remaining_source_ex_start:
   assumes rem: "remaining_source P s Sleep S"
     and run: "run P s w \<noteq> None"
@@ -530,6 +765,12 @@ lemma remaining_source_ex_start:
       (\<exists>w'. trace_equiv P s w w' \<and> w' \<noteq> [] \<and> hd w' = p)"
   using rem run nonempty live by (auto simp: remaining_source_def)
 
+
+text \<open>
+  Если рекурсивный поиск возвращает только максимальные прогоны, то и
+  цикл возвращает только максимальные прогоны. Шаг разрешённого
+  процесса сохраняет максимальность продолжения.
+\<close>
 lemma dpor_loop_maximal:
   assumes ih: "\<And>s' Sleep' W' es' C' w.
       w \<in> fst (dpor_explore fuel P s' Sleep' W' es' C') \<Longrightarrow>
@@ -607,6 +848,12 @@ next
   qed
 qed
 
+
+text \<open>
+  Каждая трасса, найденная \<open>dpor_explore\<close>, является максимальным
+  прогоном. Поиск останавливается только в терминальных состояниях
+  или когда топливо кончилось без продолжения.
+\<close>
 lemma dpor_explore_maximal:
   assumes mem: "w \<in> fst (dpor_explore fuel P s Sleep W es C)"
   shows "maximal_run P s w"
@@ -657,11 +904,24 @@ next
   qed
 qed
 
+
+text \<open>
+  Каждая трасса из \<open>dpor_search\<close> является максимальным прогоном.
+\<close>
 lemma dpor_search_maximal:
   assumes "w \<in> dpor_search fuel P s"
   shows "maximal_run P s w"
   using assms by (simp add: dpor_search_def dpor_explore_maximal)
 
+
+section \<open>Одиночные обращения и полнота корней\<close>
+
+text \<open>
+  Программа имеет только одиночные гонки, если в любом успешном
+  воспроизведении каждое обращение следующей гонки имеет длину один.
+  Тогда вставка обращения добавляет один корень и не оставляет
+  частичного ребёнка.
+\<close>
 definition singleton_races :: "program \<Rightarrow> bool" where
   "singleton_races P \<longleftrightarrow>
      (\<forall>s w es i q a.
@@ -669,15 +929,32 @@ definition singleton_races :: "program \<Rightarrow> bool" where
         next_race es i q a \<longrightarrow>
         length (reversal_seq es i q) = 1)"
 
+
+text \<open>
+  Корни дерева полны, если каждый разрешённый процесс вне сна является
+  корнем и ребёнок каждого процесса открыт. Это инвариант, при котором
+  поиск со вставкой одиночных гонок может совпасть с поиском со
+  множествами сна.
+\<close>
 definition roots_complete :: "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> wtree \<Rightarrow> bool" where
   "roots_complete P s Sleep W \<longleftrightarrow>
      (\<forall>p. enabled P p s \<and> p \<notin> Sleep \<longrightarrow> p \<in> wt_roots W) \<and>
      (\<forall>p. wt_open (wt_child W p))"
 
+
+text \<open>
+  Длина обращения на единицу больше длины списка независимых индексов:
+  к префиксу добавляется гоняющийся процесс.
+\<close>
 lemma reversal_seq_length_Suc:
   "length (reversal_seq es i q) = Suc (length (notdep_indices es i))"
   by (simp add: reversal_seq_def)
 
+
+text \<open>
+  Если длина обращения равна одному, то обращение равно списку из
+  одного гоняющегося процесса \<open>q\<close>: независимый префикс пуст.
+\<close>
 lemma singleton_reversal_eq:
   assumes "length (reversal_seq es i q) = 1"
   shows "reversal_seq es i q = [q]"
@@ -688,11 +965,18 @@ proof -
   then show ?thesis by (simp add: reversal_seq_def)
 qed
 
+
+text \<open>Список длины один равен списку из своей головы.\<close>
 lemma length_one_eq_hd:
   assumes "length seq = 1"
   shows "seq = [hd seq]"
   using assms by (cases seq) auto
 
+
+text \<open>
+  Если у дерева все дети открыты, то после вставки одиночной
+  последовательности все дети снова открыты.
+\<close>
 lemma wt_insert_singleton_open_children:
   assumes kids: "\<forall>r. wt_open (wt_child W r)"
   shows "\<forall>r. wt_open (wt_child (wt_insert [q] W) r)"
@@ -702,6 +986,11 @@ proof (rule allI)
     by (rule wt_insert_singleton_children_open[OF kids])
 qed
 
+
+text \<open>
+  Если все дети открыты и все вставляемые последовательности имеют
+  длину один, то после пакетной вставки все дети остаются открытыми.
+\<close>
 lemma insert_races_at_open_children:
   assumes kids: "\<forall>r. wt_open (wt_child W r)"
     and sing: "\<forall>seq\<in>snd ` set rs. length seq = 1"
@@ -739,6 +1028,11 @@ next
   then show ?case by simp
 qed
 
+
+text \<open>
+  Подготовка открытого дерева даёт полноту корней: все разрешённые
+  бодрствующие процессы становятся корнями, а дети открыты.
+\<close>
 lemma wake_ready_roots_complete:
   assumes openW: "wt_open W"
   shows "roots_complete P s Sleep (wake_ready P s Sleep W)"
@@ -754,6 +1048,12 @@ next
     by (rule wake_ready_child_open[OF openW])
 qed
 
+
+text \<open>
+  Если корни полны и вставляемые последовательности одиночны, то
+  после вставки гонок корни остаются полными: корни только
+  добавляются, а открытость детей сохраняется.
+\<close>
 lemma roots_complete_insert_races:
   assumes rc: "roots_complete P s Sleep W"
     and sing: "\<forall>seq\<in>snd ` set rs. length seq = 1"
@@ -772,9 +1072,16 @@ next
   then show "wt_open (wt_child (insert_races_at d rs W) p)" by simp
 qed
 
+
+text \<open>Воспроизведение пустого прогона даёт пустой список событий.\<close>
 lemma replay0_nil: "replay0 P s [] = Some []"
   by (simp add: replay0_def)
 
+
+text \<open>
+  Если программа имеет только одиночные гонки и список событий получен
+  воспроизведением, то все обращения в \<open>race_items\<close> имеют длину один.
+\<close>
 lemma race_items_singleton:
   assumes sing: "singleton_races P"
     and rep: "replay0 P s0 path = Some es"
@@ -799,6 +1106,12 @@ proof (rule ballI)
   then show "length seq = 1" using seq by simp
 qed
 
+
+text \<open>
+  Если корни полны и \<open>dpor_next\<close> не находит кандидата, то процесс с
+  допустимым номером не может быть разрешён, бодрствовать и ещё не
+  входить в \<open>Done\<close>.
+\<close>
 lemma dpor_next_none_complete:
   assumes rc: "roots_complete P s Sleep W"
     and none: "dpor_next P s Sleep W Done = None"
@@ -837,11 +1150,21 @@ proof
   then show False using none by simp
 qed
 
+
+text \<open>
+  Индекс любой пары из \<open>race_items\<close> строго меньше длины списка
+  событий: гонки ищутся только среди уже произошедших событий.
+\<close>
 lemma race_items_index_lt:
   assumes "(i, seq) \<in> set (race_items es q a)"
   shows "i < length es"
   using assms by (auto simp: race_items_def)
 
+
+text \<open>
+  Если ни одна гонка списка не относится к глубине \<open>d\<close>, то
+  \<open>insert_races_at\<close> не меняет дерево.
+\<close>
 lemma insert_races_at_nonlocal:
   assumes "\<forall>r\<in>set rs. fst r \<noteq> d"
   shows "insert_races_at d rs W = W"
@@ -858,6 +1181,14 @@ next
   ultimately show ?case by simp
 qed
 
+
+text \<open>
+  Вставка списка \<open>race_items es q a\<close> на глубине \<open>length es\<close> не меняет
+  дерево. Индекс каждой найденной гонки строго меньше длины текущего
+  списка событий, поэтому ни одна такая гонка не относится к текущей
+  глубине. Эти гонки возвращаются предку; в текущий узел вставляются
+  гонки, чей индекс равен длине пути до этого узла.
+\<close>
 lemma race_items_insert_id:
   "insert_races_at (length es) (race_items es q a) W = W"
 proof (rule insert_races_at_nonlocal)
@@ -872,6 +1203,12 @@ proof (rule insert_races_at_nonlocal)
   qed
 qed
 
+
+text \<open>
+  Если ни один процесс префикса нельзя взять — он выключен или спит, —
+  то \<open>sleep_from\<close> по префиксу и хвосту совпадает с \<open>sleep_from\<close> по
+  одному хвосту. Поиск пропускает такой префикс.
+\<close>
 lemma sleep_from_skip_prefix:
   assumes skip: "\<forall>p\<in>set pref. \<not> (enabled P p s \<and> p \<notin> Sleep)"
   shows "sleep_from fuel P s Sleep (pref @ suff) = sleep_from fuel P s Sleep suff"
@@ -894,10 +1231,22 @@ next
   ultimately show ?case by simp
 qed
 
+
+text \<open>
+  Воспроизведение пустого пути из начальных часов успешно и возвращает
+  пустой список событий, исходное состояние и нулевые часы.
+\<close>
 lemma replay_clock0_nil:
   "replay P s clock0 0 [] = Some ([], s, clock0)"
   by simp
 
+
+text \<open>
+  Если путь успешно воспроизведён, процесс разрешён и его следующая
+  операция равна \<open>a\<close>, то воспроизведение пути с добавленным процессом
+  совпадает с расширением событий и часов через \<open>extend_event\<close>.
+  Лемма связывает шаг поиска с корректностью часов.
+\<close>
 lemma extend_event_replay:
   assumes rep: "replay P s0 clock0 0 path = Some (es, s, C)"
     and en: "enabled P p s"
@@ -938,27 +1287,54 @@ proof -
   show ?thesis using app ext len by simp
 qed
 
+
+text \<open>
+  Успешное полное воспроизведение даёт то же список событий, что и
+  \<open>replay0\<close>.
+\<close>
 lemma replay0_of_replay:
   assumes "replay P s clock0 0 path = Some (es, s', C)"
   shows "replay0 P s path = Some es"
   using assms by (simp add: replay0_def)
 
+
+text \<open>
+  Полнота корней сохраняется при добавлении процесса в сон: условие
+  проверяется только для оставшихся бодрствующих процессов.
+\<close>
 lemma roots_complete_sleep:
   assumes "roots_complete P s Sleep W"
   shows "roots_complete P s (insert q Sleep) W"
   using assms by (auto simp: roots_complete_def)
 
+
+text \<open>
+  Если все обращения списка одиночны, то и после отбора гонок предков
+  они остаются одиночными.
+\<close>
 lemma ancestor_races_singleton:
   assumes "\<forall>seq\<in>snd ` set rs. length seq = 1"
   shows "\<forall>seq\<in>snd ` set (ancestor_races d rs). length seq = 1"
   using assms by (auto simp: ancestor_races_def)
 
+
+text \<open>Пустое дерево открыто. Начальный вызов поиска стартует с открытого дерева.\<close>
 lemma wt_empty_open: "wt_open wt_empty"
   by (rule wt_open_empty)
 
+
+text \<open>Список \<open>proc_order\<close> не содержит повторов: это отрезок номеров процессов.\<close>
 lemma proc_order_distinct: "distinct (proc_order P)"
   by (simp add: proc_order_def)
 
+
+text \<open>
+  Если список разбит как префикс, затем \<open>p\<close>, затем суффикс, \<open>p\<close> не
+  входит в префикс, а голова отфильтрованного списка равна \<open>p\<close>, то
+  ни один элемент префикса не удовлетворяет фильтру. Иначе голова
+  фильтра стояла бы раньше \<open>p\<close>. Лемма нужна, чтобы показать: процессы
+  перед выбранным кандидатом нельзя взять.
+\<close>
 lemma filter_prefix_not_hd:
   assumes split: "xs = pref @ p # suff"
     and no_p: "p \<notin> set pref"
@@ -996,6 +1372,13 @@ proof
   then show False using no_p by simp
 qed
 
+
+text \<open>
+  Если корни полны и \<open>dpor_next\<close> выбирает процесс \<open>p\<close>, то список ещё
+  не обработанных процессов разбивается как префикс, \<open>p\<close> и суффикс,
+  причём ни один процесс префикса не является разрешённым и
+  бодрствующим. Поиск со множествами сна пропускает этот префикс.
+\<close>
 lemma dpor_next_split:
   assumes rc: "roots_complete P s Sleep W"
     and nxt: "dpor_next P s Sleep W Done = Some p"
@@ -1113,6 +1496,11 @@ proof -
   qed
 qed
 
+
+text \<open>
+  Если ни один процесс списка нельзя взять, то \<open>sleep_from\<close> по этому
+  списку пуст.
+\<close>
 lemma sleep_from_no_candidates:
   assumes none: "\<forall>p\<in>set ps. \<not> (enabled P p s \<and> p \<notin> Sleep)"
   shows "sleep_from fuel P s Sleep ps = {}"
@@ -1130,6 +1518,12 @@ next
   ultimately show ?case by simp
 qed
 
+
+text \<open>
+  Если корни полны, \<open>dpor_next\<close> не находит кандидата и \<open>Done\<close>
+  содержит только допустимые номера, то среди ещё не обработанных
+  процессов нет разрешённого бодрствующего.
+\<close>
 lemma remaining_no_candidates:
   assumes rc: "roots_complete P s Sleep W"
     and none: "dpor_next P s Sleep W Done = None"
@@ -1145,6 +1539,13 @@ proof (rule ballI)
   then show "\<not> (enabled P p s \<and> p \<notin> Sleep)" using nd by simp
 qed
 
+
+text \<open>
+  Если список ещё не обработанных процессов разбит как префикс, \<open>p\<close> и
+  суффикс, список без повторов и \<open>p\<close> не входит в префикс, то после
+  добавления \<open>p\<close> в \<open>Done\<close> остаётся префикс вместе с суффиксом.
+  Так цикл переходит к братьям выбранного процесса.
+\<close>
 lemma filter_insert_done:
   assumes split: "[q\<leftarrow>proc_order P. q \<notin> Done] = pref @ p # suff"
     and no_p: "p \<notin> set pref"
@@ -1188,6 +1589,16 @@ proof -
   then show ?thesis using left split by simp
 qed
 
+
+section \<open>Совпадение с поиском со множествами сна при одиночных гонках\<close>
+
+text \<open>
+  Если рекурсивный поиск возвращает только одиночные обращения,
+  программа имеет только одиночные гонки и текущие события получены
+  воспроизведением, то цикл тоже возвращает только одиночные
+  обращения. Это нужно, чтобы вставка возвращённых гонок сохраняла
+  полноту корней.
+\<close>
 lemma dpor_loop_races_singleton:
   assumes ih: "\<And>s' Sleep' W' es' C' path' s0'.
       replay P s0' clock0 0 path' = Some (es', s', C') \<Longrightarrow>
@@ -1259,6 +1670,11 @@ next
   qed
 qed
 
+
+text \<open>
+  При одиночных гонках и корректном воспроизведении все обращения,
+  которые возвращает \<open>dpor_explore\<close>, имеют длину один.
+\<close>
 lemma dpor_explore_races_singleton:
   assumes sing: "singleton_races P"
     and rep: "replay P s0 clock0 0 path = Some (es, s, C)"
@@ -1301,10 +1717,25 @@ next
   qed
 qed
 
+
+text \<open>
+  Список процессов из \<open>proc_order\<close>, ещё не входящих в \<open>Done\<close>, не
+  содержит повторов.
+\<close>
 lemma filtered_proc_order_distinct:
   "distinct [q\<leftarrow>proc_order P. q \<notin> Done]"
   using proc_order_distinct by (simp add: distinct_filter)
 
+
+text \<open>
+  Если рекурсивный поиск из открытого дерева совпадает с поиском со
+  множествами сна, корни полны, гонки одиночны, события получены
+  воспроизведением и счётчик покрывает ещё не обработанные процессы,
+  то первая компонента \<open>dpor_loop\<close> совпадает с \<open>sleep_from\<close>.
+  Одиночные гонки текущего шага не меняют дерево на текущей глубине,
+  ребёнок остаётся открытым, а возвращённые обращения сохраняют
+  полноту корней.
+\<close>
 lemma dpor_loop_eq_sleep:
   assumes ih: "\<And>s' Sleep' W' es' C' path' s0'.
       wt_open W' \<Longrightarrow>
@@ -1538,6 +1969,13 @@ next
   qed
 qed
 
+
+text \<open>
+  Если дерево открыто, программа имеет только одиночные гонки и
+  события получены корректным воспроизведением, то первая компонента
+  \<open>dpor_explore\<close> совпадает с \<open>sleep_explore\<close>. Подготовка открытого
+  дерева даёт полноту корней, после чего применимо равенство циклов.
+\<close>
 lemma dpor_explore_eq_sleep:
   assumes openW: "wt_open W"
     and sing: "singleton_races P"
@@ -1604,6 +2042,13 @@ next
   qed
 qed
 
+
+text \<open>
+  Если программа имеет только одиночные гонки, то \<open>dpor_search\<close>
+  покрывает каждый класс Мазуркевича, чей максимальный прогон
+  укладывается в топливо. Начальное дерево открыто, поиск совпадает
+  с поиском со множествами сна, а тот уже покрывает такие классы.
+\<close>
 theorem dpor_search_covers_singleton:
   assumes sing: "singleton_races P"
     and fuel: "length w \<le> fuel"

@@ -11,11 +11,36 @@ text \<open>
   event is independent of the earlier race event.
 \<close>
 
+text \<open>
+  Структура файла. Сначала леммы о гонках и последовательностях
+  разворота: конфликтующая пара зависима, промежуточное событие без
+  happens-before независимо от раннего события гонки, а голова разворота
+  определяется списком \<open>notdep_indices\<close>. Затем лемма \<open>source_set_ex_head\<close>
+  извлекает из исходного множества голову эквивалентного максимального
+  запуска. Далее функция \<open>source_dfs\<close> ищет в глубину, следуя только
+  процессам из заданного источника. В конце доказывается покрытие: если
+  источник является исходным множеством в каждом состоянии, поиск
+  встречает представителя каждого класса Мазуркевича, длина которого
+  укладывается в топливо.
+\<close>
+
+section \<open>Гонки и последовательности разворота\<close>
+
+text \<open>
+  Если события с индексами \<open>i\<close> и \<open>j\<close> образуют гонку, их операции
+  зависимы. Лемма следует из того, что гонка требует конфликта, и нужна,
+  чтобы гоночную пару нельзя было переставить как независимые шаги.
+\<close>
 lemma races_imp_dependent:
   assumes "races es i j"
   shows "\<not> independent_ops (ev_op (es ! i)) (ev_op (es ! j))"
   using races_imp_conflict[OF assms] by (simp add: independent_ops_def)
 
+text \<open>
+  Соседняя гонка даёт зависимые шаги: процессы различны, а операции
+  конфликтуют. Лемма нужна, чтобы соседнюю гонку нельзя было считать
+  смежным независимым обменом.
+\<close>
 lemma races_consecutive_dependent:
   assumes "races es i (Suc i)"
   shows "\<not> independent_steps (ev_pid (es ! i)) (ev_op (es ! i))
@@ -23,6 +48,12 @@ lemma races_consecutive_dependent:
   using assms races_imp_diff_pid races_imp_dependent
   by (simp add: independent_steps_def)
 
+text \<open>
+  Если между событиями гонки \<open>i\<close> и \<open>j\<close> стоит событие \<open>k\<close>, которое не
+  связано happens-before с событием \<open>i\<close>, то шаги \<open>i\<close> и \<open>k\<close> независимы.
+  Лемма нужна при построении разворота: события, не зависящие от ранней
+  гонки, можно переставлять относительно неё.
+\<close>
 lemma notdep_before_race_independent:
   assumes race: "races es i j"
     and ik: "i < k" and kj: "k < j"
@@ -38,16 +69,33 @@ proof -
   then show ?thesis by (simp add: independent_steps_def)
 qed
 
+text \<open>
+  Если после индекса \<open>i\<close> нет событий, не связанных happens-before с
+  \<open>i\<close>, последовательность разворота состоит из одного процесса \<open>q\<close>.
+  Лемма нужна для случая, когда разворот не содержит промежуточных
+  независимых событий.
+\<close>
 lemma reversal_seq_nil_notdep:
   assumes "notdep_indices es i = []"
   shows "reversal_seq es i q = [q]"
   using assms by (simp add: reversal_seq_def)
 
+text \<open>
+  Если список независимых индексов начинается с \<open>k\<close>, голова
+  последовательности разворота — процесс события \<open>k\<close>. Лемма нужна,
+  чтобы связать первый шаг разворота с конкретным событием трассы.
+\<close>
 lemma reversal_seq_hd_notdep:
   assumes "notdep_indices es i = k # ks"
   shows "hd (reversal_seq es i q) = ev_pid (es ! k)"
   using assms by (simp add: reversal_seq_def)
 
+text \<open>
+  Если \<open>S\<close> — исходное множество и \<open>w\<close> — непустой максимальный запуск,
+  то существует эквивалентный непустой запуск с головой из \<open>S\<close>.
+  Лемма переносит определение исходного множества на максимальные
+  запуски и нужна шагу покрытия поиска по источнику.
+\<close>
 lemma source_set_ex_head:
   assumes src: "source_set P s S"
     and max: "maximal_run P s w"
@@ -59,6 +107,16 @@ proof -
   then show ?thesis using src nonempty by (auto simp: source_set_def)
 qed
 
+section \<open>Поиск по исходному множеству\<close>
+
+text \<open>
+  Функция \<open>source_dfs\<close> ищет в глубину с ограничением топлива. Из
+  терминального состояния возвращается пустой запуск. Иначе поиск
+  объединяет продолжения всех разрешённых процессов, которые входят в
+  источник \<open>Src s\<close>. Множества сна здесь нет: отсечение идёт только по
+  исходному множеству. Функция нужна, чтобы показать покрытие одними
+  исходными множествами, без сна.
+\<close>
 fun source_dfs :: "nat \<Rightarrow> program \<Rightarrow> state \<Rightarrow> (state \<Rightarrow> pid set) \<Rightarrow> pid list set" where
   "source_dfs 0 P s Src =
      (if terminal P s then {[]} else {})"
@@ -67,16 +125,35 @@ fun source_dfs :: "nat \<Rightarrow> program \<Rightarrow> state \<Rightarrow> (
       else \<Union>p \<in> {p. p < n_procs P \<and> enabled P p s \<and> p \<in> Src s}.
              (#) p ` source_dfs fuel P (exec_op p (the (next_op P p s)) s) Src)"
 
+text \<open>
+  Группа лемм, разворачивающих \<open>source_dfs\<close> в терминальном и
+  нулевом случаях. Они нужны как базовые случаи индукции по топливу.
+\<close>
+
+text \<open>
+  Из терминального состояния \<open>source_dfs\<close> при любом топливе возвращает
+  только пустой запуск.
+\<close>
 lemma source_dfs_terminal:
   assumes "terminal P s"
   shows "source_dfs fuel P s Src = {[]}"
   by (cases fuel) (simp_all add: assms)
 
+text \<open>
+  При нулевом топливе из нетерминального состояния \<open>source_dfs\<close>
+  ничего не находит.
+\<close>
 lemma source_dfs_nonterminal_zero:
   assumes "\<not> terminal P s"
   shows "source_dfs 0 P s Src = {}"
   using assms by simp
 
+text \<open>
+  Если процесс разрешён, входит в источник, состояние не терминально и
+  хвост найден дочерним поиском, то последовательность \<open>p # v\<close>
+  принадлежит родительскому поиску. Лемма нужна, чтобы собирать
+  покрытие из дочернего свидетеля.
+\<close>
 lemma source_dfs_mem:
   assumes en: "enabled P p s"
     and src: "p \<in> Src s"
@@ -94,6 +171,11 @@ proof -
   then show ?thesis using nt by simp
 qed
 
+text \<open>
+  Всякая последовательность, найденная \<open>source_dfs\<close>, является успешным
+  запуском. Лемма нужна, чтобы результаты поиска имели семантический
+  смысл.
+\<close>
 lemma source_dfs_run:
   assumes "w \<in> source_dfs fuel P s Src"
   shows "run P s w \<noteq> None"
@@ -125,6 +207,11 @@ next
   qed
 qed
 
+text \<open>
+  Всякая последовательность, найденная \<open>source_dfs\<close>, является
+  максимальным запуском. Лемма нужна, чтобы поиск возвращал полные
+  исполнения, а не оборванные префиксы.
+\<close>
 lemma source_dfs_maximal:
   assumes "w \<in> source_dfs fuel P s Src"
   shows "maximal_run P s w"
@@ -161,6 +248,15 @@ next
   qed
 qed
 
+section \<open>Покрытие классов Мазуркевича\<close>
+
+text \<open>
+  Если источник является исходным множеством в каждом состоянии, длина
+  максимального запуска укладывается в топливо, то поиск находит
+  эквивалентный запуск. Лемма — основное покрытие поиска по источнику:
+  на каждом шаге исходное множество даёт голову эквивалентного
+  продолжения, после чего применяется индукция по топливу.
+\<close>
 lemma source_dfs_covers:
   assumes src: "\<forall>s'. source_set P s' (Src s')"
     and fuel: "length w \<le> fuel"
@@ -256,6 +352,12 @@ proof -
   show ?thesis using gen fuel max by blast
 qed
 
+text \<open>
+  Поиск, источником которого служит множество всех разрешённых процессов,
+  покрывает каждый максимальный запуск, длина которого укладывается в
+  топливо. Теорема следует из того, что разрешённые процессы образуют
+  исходное множество в каждом состоянии.
+\<close>
 theorem source_dfs_covers_enabled:
   assumes fuel: "length w \<le> fuel"
     and max: "maximal_run P s w"
@@ -268,6 +370,12 @@ proof -
     by (rule source_dfs_covers[OF _ fuel max])
 qed
 
+text \<open>
+  Для программы без переходов достаточно топлива, не меньшего числа
+  оставшихся инструкций: поиск по источнику покрывает каждый
+  максимальный запуск. Следствие снимает явное ограничение на длину
+  запуска, заменяя его оценкой \<open>jump_free_run_bounded\<close>.
+\<close>
 corollary source_dfs_covers_jump_free:
   assumes jf: "jump_free P"
     and pc: "\<forall>q < n_procs P. pc_of s q \<le> length (code P q)"

@@ -8,6 +8,19 @@ text \<open>
   same non-local resource and at least one of them writes.
 \<close>
 
+text \<open>
+  Теория определяет конфликт и независимость шагов SC и доказывает ромб:
+  независимые разрешённые шаги разных процессов можно исполнить в любом
+  порядке и получить одно состояние. Это основание перестановки соседних
+  шагов в классах Мазуркевича.
+\<close>
+
+text \<open>
+  \<open>conflict\<close>: две операции конфликтуют, если обе обращаются к одному
+  нелокальному ресурсу и хотя бы одна пишет. Это то же правило, что
+  \<open>dependent\<close> в проверщике. Формальный happens-before следует этому
+  конфликту, включая освобождение мьютекса.
+\<close>
 definition conflict :: "op \<Rightarrow> op \<Rightarrow> bool" where
   "conflict a b \<longleftrightarrow>
      resource_of a \<noteq> RLocal \<and>
@@ -15,45 +28,68 @@ definition conflict :: "op \<Rightarrow> op \<Rightarrow> bool" where
      resource_of a = resource_of b \<and>
      (is_write a \<or> is_write b)"
 
+text \<open>
+  Операции независимы, когда они не конфликтуют. Два чтения одной ячейки
+  независимы; чтение и запись одной ячейки зависимы.
+\<close>
 definition independent_ops :: "op \<Rightarrow> op \<Rightarrow> bool" where
   "independent_ops a b \<longleftrightarrow> \<not> conflict a b"
 
+text \<open>
+  Шаги независимы, если процессы различны и операции независимы. Шаги
+  одного процесса всегда упорядочены программой и независимыми не считаются.
+\<close>
 definition independent_steps :: "pid \<Rightarrow> op \<Rightarrow> pid \<Rightarrow> op \<Rightarrow> bool" where
   "independent_steps p a q b \<longleftrightarrow> p \<noteq> q \<and> independent_ops a b"
 
+text \<open>Конфликт симметричен: порядок операций в паре не важен.\<close>
 lemma conflict_sym:
   "conflict a b \<Longrightarrow> conflict b a"
   by (auto simp: conflict_def)
 
+text \<open>Независимость операций симметрична.\<close>
 lemma independent_ops_sym:
   "independent_ops a b \<Longrightarrow> independent_ops b a"
   by (auto simp: independent_ops_def dest: conflict_sym)
 
+text \<open>Независимость шагов симметрична.\<close>
 lemma independent_steps_sym:
   "independent_steps p a q b \<Longrightarrow> independent_steps q b p a"
   by (auto simp: independent_steps_def dest: independent_ops_sym)
 
+text \<open>Локальная операция независима от любой другой.\<close>
 lemma independent_ops_local_left:
   "resource_of a = RLocal \<Longrightarrow> independent_ops a b"
   by (auto simp: independent_ops_def conflict_def)
 
+text \<open>То же, если локальна правая операция.\<close>
 lemma independent_ops_local_right:
   "resource_of b = RLocal \<Longrightarrow> independent_ops a b"
   by (auto simp: independent_ops_def conflict_def)
 
+text \<open>Операции над разными ресурсами независимы.\<close>
 lemma independent_ops_diff_resource:
   "resource_of a \<noteq> resource_of b \<Longrightarrow> independent_ops a b"
   by (auto simp: independent_ops_def conflict_def)
 
+text \<open>Две операции, которые не пишут, независимы даже при общем ресурсе.\<close>
 lemma independent_ops_reads:
   "\<not> is_write a \<Longrightarrow> \<not> is_write b \<Longrightarrow> independent_ops a b"
   by (auto simp: independent_ops_def conflict_def)
 
+text \<open>
+  Шаг одного процесса не меняет следующую операцию другого процесса:
+  счётчик команд соседа сохраняется.
+\<close>
 lemma next_op_frame:
   assumes "q \<noteq> p"
   shows "next_op P q (exec_op p a s) = next_op P q s"
   using assms by (simp add: next_op_def exec_frame_pc)
 
+text \<open>
+  Если операции независимы и вторая обращается к мьютексу, первая этот
+  мьютекс не трогает. Иначе захват или освобождение конфликтовали бы.
+\<close>
 lemma independent_mutex_untouched:
   assumes "independent_ops a b"
     and "resource_of b = RMutex m"
@@ -69,6 +105,11 @@ proof
     by (simp add: independent_ops_def)
 qed
 
+text \<open>
+  Независимый шаг сохраняет разрешённость операции соседа. Для \<open>Lock\<close> и
+  \<open>Unlock\<close> это следует из того, что независимый шаг не меняет владельца
+  чужого мьютекса.
+\<close>
 lemma enabled_op_frame:
   assumes "independent_ops a b"
     and "enabled_op P q b s"
@@ -117,6 +158,10 @@ next
   then show ?thesis using assms(2) by simp
 qed
 
+text \<open>
+  Независимый шаг сохраняет разрешённость другого процесса: сохраняются и
+  следующая операция, и условие её исполнения.
+\<close>
 lemma enabled_frame:
   assumes "q \<noteq> p"
     and "independent_ops a b"
@@ -133,6 +178,10 @@ proof -
   ultimately show ?thesis by (simp add: enabled_def)
 qed
 
+text \<open>
+  Если операция независима от чтения ячейки, она не меняет эту ячейку.
+  Иначе чтение увидело бы другое значение после перестановки.
+\<close>
 lemma exec_read_mem_stable:
   assumes "independent_ops a (Read x r)"
   shows "mem_of (exec_op p a s) x = mem_of s x"
@@ -153,6 +202,10 @@ next
   then show ?thesis by (rule exec_frame_mem)
 qed
 
+text \<open>
+  Состояния равны, если совпадают все четыре поля. Лемма используется в
+  доказательстве коммутативности независимых шагов.
+\<close>
 lemma state_eqI:
   assumes "pc_of s = pc_of t"
     and "mem_of s = mem_of t"
@@ -161,6 +214,10 @@ lemma state_eqI:
   shows "s = t"
   using assms by (cases s; cases t) simp
 
+text \<open>
+  Регистр исполняющего процесса меняют только \<open>Read\<close> и \<open>Cas\<close>. Остальные
+  операции оставляют регистры этого процесса прежними.
+\<close>
 lemma exec_reg_self:
   "reg_of (exec_op p a s) p r =
      (case a of
@@ -169,6 +226,10 @@ lemma exec_reg_self:
       | _ \<Rightarrow> reg_of s p r)"
   by (cases a) (simp_all split: if_splits)
 
+text \<open>
+  Счётчик команд исполняющего процесса обычно растёт на единицу.
+  \<open>JumpIfZero\<close> может поставить его в цель перехода.
+\<close>
 lemma exec_pc_self:
   "pc_of (exec_op p a s) p =
      (case a of
@@ -176,6 +237,11 @@ lemma exec_pc_self:
       | _ \<Rightarrow> Suc (pc_of s p))"
   by (cases a) simp_all
 
+text \<open>
+  Независимые операции разных процессов коммутируют: оба порядка исполнения
+  дают одно состояние. Доказательство сравнивает счётчики, память, регистры
+  и владельцев мьютексов.
+\<close>
 lemma commute_independent_ops:
   assumes pq: "p \<noteq> q"
     and ind: "independent_ops a b"
@@ -460,6 +526,11 @@ next
   qed
 qed
 
+text \<open>
+  Ромб независимости: если два разных процесса разрешены и их операции
+  независимы, каждый остаётся разрешённым после шага другого, и оба порядка
+  приводят в одно состояние. На этом стоит перестановка соседних шагов.
+\<close>
 theorem diamond:
   assumes "p \<noteq> q"
     and "next_op P p s = Some a"

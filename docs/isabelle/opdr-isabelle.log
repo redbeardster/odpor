@@ -1,4 +1,4 @@
-This is XeTeX, Version 3.141592653-2.6-0.999997 (TeX Live 2025/Debian) (preloaded format=xelatex 2026.4.10)  28 DEC 2026 18:48
+This is XeTeX, Version 3.141592653-2.6-0.999997 (TeX Live 2025/Debian) (preloaded format=xelatex 2026.4.10)  28 DEC 2026 19:02
 entering extended mode
  restricted \write18 enabled.
  %&-line parsing enabled.
@@ -1119,6 +1119,14 @@ Package fontspec Info:
 Package fontspec Info: 
 (fontspec)             CharisSIL-Regular scale = 0.92.
 
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
  [2]
 
 Package fontspec Info: 
@@ -1249,13 +1257,13 @@ Package fontspec Info:
 (fontspec)             CharisSIL-Regular scale = 0.92.
 
 
-Underfull \hbox (badness 10000) in paragraph at lines 558--563
+Underfull \hbox (badness 10000) in paragraph at lines 561--566
 []\TU/CharisSIL(2)/m/n/10.95 Теория \TU/CharisSIL(3)/m/n/10.95 Opdr_TsoTraces \
 TU/CharisSIL(2)/m/n/10.95 строит трассы последовательностей акторов. Теории
  []
 
 
-Underfull \hbox (badness 1817) in paragraph at lines 558--563
+Underfull \hbox (badness 1817) in paragraph at lines 561--566
 \TU/CharisSIL(2)/m/n/10.95 характеристику happens-before. Актор сброса сначала 
 сливает часы своего процесса,
  []
@@ -1313,7 +1321,7 @@ Package fontspec Info:
 (fontspec)             CharisSIL-Regular scale = 0.92.
 
 
-Underfull \hbox (badness 4279) in paragraph at lines 564--577
+Underfull \hbox (badness 4279) in paragraph at lines 567--580
 \TU/CharisSIL(3)/m/n/10.95 Opdr_TsoSourceSleep\TU/CharisSIL(2)/m/n/10.95 , \TU/
 CharisSIL(3)/m/n/10.95 Opdr_TsoWakeupSearch\TU/CharisSIL(2)/m/n/10.95 . Теории 
 \TU/CharisSIL(3)/m/n/10.95 Opdr_TsoDpor\TU/CharisSIL(2)/m/n/10.95 , \TU/CharisS
@@ -1813,7 +1821,7 @@ Package fontspec Info:
 (fontspec)             CharisSIL-Regular scale = 0.92.
 
 
-Overfull \hbox (17.0pt too wide) in paragraph at lines 661--662
+Overfull \hbox (17.0pt too wide) in paragraph at lines 664--665
 [][] 
  []
 
@@ -1860,12 +1868,12 @@ Package fontspec Info:
 (fontspec)             CharisSIL-Regular scale = 0.92.
 
 
-Underfull \hbox (badness 10000) in alignment at lines 718--718
+Underfull \hbox (badness 10000) in alignment at lines 721--721
 [][][] 
  []
 
 
-Overfull \hbox (17.0pt too wide) in paragraph at lines 718--719
+Overfull \hbox (17.0pt too wide) in paragraph at lines 721--722
 [][] 
  []
 

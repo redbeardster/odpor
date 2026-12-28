@@ -11,11 +11,38 @@ text \<open>
   covers every Mazurkiewicz class whose maximal run fits in the fuel.
 \<close>
 
+text \<open>
+  Файл описывает поиск покрытия проверщика TSO. Перед обходом дерево
+  восстанавливает все разрешённые акторы вне sleep-множества, поэтому
+  гонка, записанная в ещё не исследованного ребёнка, не может
+  отбросить продолжение. Обход возвращает множество трасс и список
+  гонок. Далее доказывается, что при восстановленных корнях цикл
+  следует тем же акторам, что и поиск со sleep-множествами, при любом
+  дереве пробуждения. Отсюда поиск покрытия встречает каждый класс
+  Мазуркевича, чей максимальный прогон укладывается в топливо.
+\<close>
+
+section \<open>Восстановление корней и обход покрытия\<close>
+
+text \<open>
+  Подготовка дерева покрытия: удаляются спящие корни, затем сеются
+  все разрешённые бодрствующие акторы. В отличие от
+  \<open>tso_wake_ready\<close>, посев выполняется всегда, а не только для
+  открытого дерева. Так каждый допустимый актор снова становится
+  корнем.
+\<close>
+
 definition tso_cover_ready ::
   "program \<Rightarrow> tso_state \<Rightarrow> tactor set \<Rightarrow> tso_wtree \<Rightarrow> tso_wtree"
 where
   "tso_cover_ready P s Sleep W =
      tso_wt_seed (tso_wake_seed_list P s Sleep) (tso_wt_remove_sleeping Sleep W)"
+
+text \<open>
+  После подготовки каждый разрешённый бодрствующий актор является
+  корнем. Лемма даёт инвариант, на котором держится равенство с
+  поиском со sleep-множествами.
+\<close>
 
 lemma tso_cover_ready_root:
   assumes en: "tso_enabled P actor s" and awake: "actor \<notin> Sleep"
@@ -25,6 +52,16 @@ proof -
     using en awake tso_wake_seed_list_set by simp
   then show ?thesis by (simp add: tso_cover_ready_def tso_wt_seed_root)
 qed
+
+text \<open>
+  Взаимный обход покрытия. \<open>tso_cover_explore\<close> возвращает пару из
+  множества трасс и списка гонок; в терминальном состоянии трасса
+  пуста, иначе запускается цикл после подготовки дерева.
+  \<open>tso_cover_loop\<close> выбирает следующего актора, записывает гонки
+  текущей глубины, исследует ребёнка, добавляет гонки из ребёнка и
+  продолжает цикл с расширенными sleep-множеством и множеством
+  обработанных акторов.
+\<close>
 
 fun tso_cover_explore ::
   "nat \<Rightarrow> program \<Rightarrow> tso_state \<Rightarrow> tactor set \<Rightarrow> tso_wtree \<Rightarrow>
@@ -60,9 +97,21 @@ where
            in ((#) actor ` fst rec \<union> fst rest,
                found @ tso_ancestor_races (length es) (snd rec) @ snd rest)))"
 
+text \<open>
+  Полный поиск покрытия: обход из данного состояния с пустым
+  sleep-множеством, пустым деревом, пустой историей и нулевыми
+  часами; возвращается только множество трасс.
+\<close>
+
 definition tso_cover_search :: "nat \<Rightarrow> program \<Rightarrow> tso_state \<Rightarrow> tactor list set" where
   "tso_cover_search fuel P s =
      fst (tso_cover_explore fuel P s {} tso_wt_empty [] tso_clock0)"
+
+text \<open>
+  В терминальном состоянии первая компонента обхода равна множеству
+  из одной пустой трассы. Лемма фиксирует базовый случай независимо
+  от топлива.
+\<close>
 
 lemma tso_cover_explore_terminal:
   assumes fin: "tso_terminal P s"
@@ -74,6 +123,14 @@ next
   case (Suc fuel')
   then show ?thesis using fin by simp
 qed
+
+section \<open>Порядок акторов и разбор списка кандидатов\<close>
+
+text \<open>
+  Порядок акторов не содержит повторов: списки процессов и сбросов
+  различны внутри себя и не пересекаются. Различность нужна для
+  подсчёта обработанных акторов.
+\<close>
 
 lemma tso_actor_order_distinct:
   "distinct (tso_actor_order P)"
@@ -89,14 +146,31 @@ proof -
     using procs flushes disjoint by (simp add: tso_actor_order_def distinct_append)
 qed
 
+text \<open>
+  Мощность множества акторов порядка равна числу акторов. Лемма
+  следует из различности и длины списка.
+\<close>
+
 lemma tso_actor_order_card:
   "card (set (tso_actor_order P)) = tso_n_actors P"
   using tso_actor_order_distinct tso_actor_order_length
   by (simp add: distinct_card)
 
+text \<open>
+  Фильтрация порядка акторов множеством уже обработанных сохраняет
+  различность. Лемма нужна при разбиении оставшегося списка.
+\<close>
+
 lemma tso_filtered_actor_order_distinct:
   "distinct [actor\<leftarrow>tso_actor_order P. actor \<notin> Done]"
   using tso_actor_order_distinct by (simp add: distinct_filter)
+
+text \<open>
+  Если список разбит как \<open>pref @ actor # suff\<close>, актор не входит в
+  префикс, фильтр непуст и его голова равна этому актору, то ни один
+  элемент префикса не удовлетворяет предикату фильтра. Лемма
+  показывает, что выбранный кандидат — первый подходящий элемент.
+\<close>
 
 lemma tso_filter_prefix_not_hd:
   assumes split: "xs = pref @ actor # suff"
@@ -135,6 +209,13 @@ proof
   then have "actor \<in> set pref" by simp
   then show False using no_actor by simp
 qed
+
+text \<open>
+  Если все разрешённые бодрствующие акторы являются корнями и выбор
+  следующего актора пуст, то актор из порядка не может быть
+  одновременно разрешённым, бодрствующим и необработанным. Иначе он
+  попал бы в список кандидатов.
+\<close>
 
 lemma tso_cover_next_none:
   assumes ready: "\<forall>actor. tso_enabled P actor s \<and> actor \<notin> Sleep \<longrightarrow>
@@ -177,6 +258,12 @@ proof
   then show False using none by simp
 qed
 
+text \<open>
+  При тех же условиях среди ещё не обработанных акторов порядка нет
+  разрешённого бодрствующего актора. Лемма готовит случай пустого
+  продолжения цикла.
+\<close>
+
 lemma tso_cover_no_candidates:
   assumes ready: "\<forall>actor. tso_enabled P actor s \<and> actor \<notin> Sleep \<longrightarrow>
       actor \<in> tso_wt_roots W"
@@ -193,6 +280,14 @@ proof (rule ballI)
     by (rule tso_cover_next_none[OF ready none bound])
   then show "\<not> (tso_enabled P actor s \<and> actor \<notin> Sleep)" using nd by simp
 qed
+
+text \<open>
+  Если корни восстановлены и выбор вернул актора, оставшийся список
+  разбивается на префикс, этого актора и суффикс, причём ни один
+  актор префикса не является разрешённым и бодрствующим. Так цикл
+  покрытия совпадает с пропуском тех же акторов, что и поиск со
+  sleep-множествами.
+\<close>
 
 lemma tso_cover_next_split:
   assumes ready: "\<forall>actor. tso_enabled P actor s \<and> actor \<notin> Sleep \<longrightarrow>
@@ -308,6 +403,11 @@ proof -
   qed
 qed
 
+text \<open>
+  После подготовки все разрешённые бодрствующие акторы являются
+  корнями. Это универсальная форма \<open>tso_cover_ready_root\<close>.
+\<close>
+
 lemma tso_cover_ready_roots:
   "\<forall>actor. tso_enabled P actor s \<and> actor \<notin> Sleep \<longrightarrow>
       actor \<in> tso_wt_roots (tso_cover_ready P s Sleep W)"
@@ -318,6 +418,12 @@ proof (intro allI impI)
   show "actor \<in> tso_wt_roots (tso_cover_ready P s Sleep W)"
     by (rule tso_cover_ready_root[OF en awake])
 qed
+
+text \<open>
+  Если корни покрывают разрешённых бодрствующих акторов, то после
+  добавления актора в sleep-множество оставшиеся разрешённые
+  бодрствующие акторы по-прежнему являются корнями.
+\<close>
 
 lemma tso_cover_roots_sleep:
   assumes ready: "\<forall>actor. tso_enabled P actor s \<and> actor \<notin> Sleep \<longrightarrow>
@@ -330,6 +436,12 @@ proof (intro allI impI)
   then have "tso_enabled P actor s \<and> actor \<notin> Sleep" by simp
   then show "actor \<in> tso_wt_roots W" using ready by simp
 qed
+
+text \<open>
+  Вставка гонок сохраняет покрытие корнями: если разрешённые
+  бодрствующие акторы были корнями, они остаются корнями после
+  \<open>tso_insert_races_at\<close>.
+\<close>
 
 lemma tso_cover_roots_insert:
   assumes ready: "\<forall>actor. tso_enabled P actor s \<and> actor \<notin> Sleep \<longrightarrow>
@@ -345,6 +457,15 @@ proof (intro allI impI)
   then show "actor \<in> tso_wt_roots (tso_insert_races_at d rs W)"
     using root by blast
 qed
+
+section \<open>Согласование цикла покрытия с поиском со sleep-множествами\<close>
+
+text \<open>
+  Если ни один актор префикса не является разрешённым и
+  бодрствующим, обход \<open>tso_sleep_from\<close> по префиксу и суффиксу
+  совпадает с обходом по суффиксу. Лемма позволяет отбросить
+  пропущенный префикс цикла.
+\<close>
 
 lemma tso_sleep_from_skip_prefix:
   assumes skip: "\<forall>actor\<in>set pref. \<not> (tso_enabled P actor s \<and> actor \<notin> Sleep)"
@@ -369,6 +490,12 @@ next
   ultimately show ?case by simp
 qed
 
+text \<open>
+  Если среди акторов списка нет разрешённого бодрствующего, обход
+  \<open>tso_sleep_from\<close> пуст. Лемма соответствует пустому результату
+  цикла, когда кандидатов больше нет.
+\<close>
+
 lemma tso_sleep_from_no_candidates:
   assumes none: "\<forall>actor\<in>set actors. \<not> (tso_enabled P actor s \<and> actor \<notin> Sleep)"
   shows "tso_sleep_from fuel P s Sleep actors = {}"
@@ -386,6 +513,13 @@ next
     by (rule Cons.hyps) (use Cons.prems in simp)
   ultimately show ?case by simp
 qed
+
+text \<open>
+  Если оставшийся список разбит как \<open>pref @ actor # suff\<close> и список
+  различен, то после добавления актора в множество обработанных
+  остаётся \<open>pref @ suff\<close>. Лемма описывает список следующего шага
+  цикла.
+\<close>
 
 lemma tso_filter_insert_done:
   assumes split: "[other\<leftarrow>tso_actor_order P. other \<notin> Done] = pref @ actor # suff"
@@ -434,6 +568,12 @@ proof -
   then show ?thesis using left split by simp
 qed
 
+text \<open>
+  Если выбор вернул актора, шаг цикла раскрывается в запись гонок,
+  рекурсивный обход ребёнка и продолжение с обновлёнными
+  множествами. Лемма даёт удобную форму уравнения цикла.
+\<close>
+
 lemma tso_cover_loop_some:
   assumes nxt: "tso_dpor_next P s Sleep W Done = Some actor"
   shows "tso_cover_loop (Suc n) fuel P s Sleep W es C Done =
@@ -451,6 +591,15 @@ lemma tso_cover_loop_some:
      in ((#) actor ` fst rec \<union> fst rest,
          found @ tso_ancestor_races (length es) (snd rec) @ snd rest))"
   using nxt by simp
+
+text \<open>
+  Если рекурсивный обход уже совпадает с поиском со
+  sleep-множествами, корни восстановлены, обработанных акторов
+  вместе с оставшимся счётчиком хватает на всех акторов и множество
+  обработанных лежит в порядке акторов, то первая компонента цикла
+  совпадает с \<open>tso_sleep_from\<close> по ещё не обработанным акторам.
+  Индукция по счётчику разбирает пустой выбор и выбор актора.
+\<close>
 
 lemma tso_cover_loop_eq_sleep:
   assumes ih: "\<And>s' Sleep' W' es' C'.
@@ -694,6 +843,14 @@ next
   qed
 qed
 
+text \<open>
+  Первая компонента обхода покрытия совпадает с поиском со
+  sleep-множествами при любом дереве, истории событий и часах.
+  Подготовка восстанавливает корни, после чего применяется равенство
+  цикла. Дерево влияет на список гонок, но не на множество найденных
+  трасс.
+\<close>
+
 lemma tso_cover_explore_eq_sleep:
   "fst (tso_cover_explore fuel P s Sleep W es C) = tso_sleep_explore fuel P s Sleep"
 proof (induct fuel arbitrary: s Sleep W es C)
@@ -754,6 +911,12 @@ next
     ultimately show ?thesis by simp
   qed
 qed
+
+text \<open>
+  Поиск покрытия встречает каждый класс Мазуркевича, чей
+  максимальный представитель укладывается в топливо. Теорема следует
+  из равенства с \<open>tso_sleep_explore\<close> и покрытия sleep-поиска.
+\<close>
 
 theorem tso_cover_search_covers:
   assumes fuel: "length w \<le> fuel"

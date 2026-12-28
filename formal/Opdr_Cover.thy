@@ -10,6 +10,30 @@ text \<open>
   explored whenever its length fits in the fuel.
 \<close>
 
+text \<open>
+  Структура файла. Сначала доказываются свойства эквивалентности трасс
+  \<open>trace_equiv\<close> и максимальных запусков. Затем вводится порядок поиска
+  в глубину \<open>dfs_before\<close> и первый максимальный представитель класса
+  \<open>dfs_first\<close>. Далее задаются накопление множества сна вдоль пути и
+  индуктивные предикаты \<open>dfs_path\<close> и \<open>dfs_prefix\<close>, после чего
+  устанавливается взаимное соответствие путей и множества
+  \<open>sleep_explore\<close>. Независимый отрезок \<open>indep_seg\<close> объясняет, откуда
+  процесс попадает в сон. Ключевая лемма \<open>dfs_first_awake\<close> показывает,
+  что первый представитель класса остаётся бодрствующим на каждом шаге.
+  Теорема \<open>sleep_explore_covers\<close> заключает, что поиск со множествами сна
+  встречает представителя каждого класса Мазуркевича, если длина запуска
+  укладывается в топливо.
+\<close>
+
+
+section \<open>Эквивалентность трасс\<close>
+
+text \<open>
+  Смежный обмен независимых шагов симметричен: если \<open>u\<close> получается из
+  \<open>v\<close> одной перестановкой, то и обратно. Лемма нужна, чтобы
+  эквивалентность трасс была симметричным отношением.
+\<close>
+
 lemma adjacent_swap_sym:
   assumes "adjacent_swap P s u v"
   shows "adjacent_swap P s v u"
@@ -31,9 +55,21 @@ proof cases
   then show ?thesis using swap by simp
 qed
 
+
+text \<open>
+  Группа лемм о том, что \<open>trace_equiv\<close> является отношением
+  эквивалентности. Они нужны, чтобы классы Мазуркевича можно было
+  сравнивать и склеивать вдоль общих префиксов.
+\<close>
+
+text \<open>Эквивалентность трасс рефлексивна: любой запуск эквивалентен себе.\<close>
+
 lemma trace_equiv_refl:
   "trace_equiv P s w w"
   unfolding trace_equiv_def by (rule rtranclp.rtrancl_refl)
+
+
+text \<open>Эквивалентность трасс симметрична. Доказательство опирается на симметрию смежного обмена.\<close>
 
 lemma trace_equiv_sym:
   assumes "trace_equiv P s u v"
@@ -53,10 +89,21 @@ next
     by (rule rtranclp_trans)
 qed
 
+
+text \<open>Эквивалентность трасс транзитивна как рефлексивно-транзитивное замыкание смежного обмена.\<close>
+
 lemma trace_equiv_trans:
   assumes "trace_equiv P s u v" and "trace_equiv P s v w"
   shows "trace_equiv P s u w"
   using assms unfolding trace_equiv_def by (rule rtranclp_trans)
+
+
+text \<open>
+  Если префикс \<open>u\<close> успешно исполняется и хвосты связаны смежным обменом
+  в достигнутом состоянии, то целые последовательности тоже связаны
+  смежным обменом. Лемма нужна, чтобы поднимать локальную перестановку
+  к запуску с общим префиксом.
+\<close>
 
 lemma adjacent_swap_append_left:
   assumes run_u: "run P s u = Some s'"
@@ -79,6 +126,13 @@ proof cases
   then show ?thesis using swap by simp
 qed
 
+
+text \<open>
+  Эквивалентность хвостов после успешного префикса поднимается до
+  эквивалентности целых запусков. Лемма нужна при перестановках внутри
+  продолжения фиксированного префикса.
+\<close>
+
 lemma trace_equiv_append_left:
   assumes run_u: "run P s u = Some s'"
     and eqv: "trace_equiv P s' v v'"
@@ -97,6 +151,13 @@ next
   show ?case by (rule rtranclp_trans[OF step.hyps(3) yz])
 qed
 
+
+text \<open>
+  Если первый шаг процесса \<open>p\<close> успешен, эквивалентность хвостов
+  сохраняется после приписывания \<open>p\<close>. Лемма нужна в индукции покрытия:
+  эквивалентность дочерних запусков даёт эквивалентность родительских.
+\<close>
+
 lemma trace_equiv_cons:
   assumes step: "step P p s = Some s'"
     and eqv: "trace_equiv P s' v v'"
@@ -107,6 +168,15 @@ proof -
     by (rule trace_equiv_append_left[OF _ eqv])
   then show ?thesis by simp
 qed
+
+
+section \<open>Максимальные запуски\<close>
+
+text \<open>
+  В успешном запуске каждый идентификатор процесса меньше числа
+  процессов программы. Лемма нужна для конечности множеств запусков:
+  алфавит ограничен.
+\<close>
 
 lemma run_pid_bound:
   assumes "run P s w = Some s'"
@@ -124,6 +194,13 @@ next
   ultimately show ?case by auto
 qed
 
+
+text \<open>
+  Непустой максимальный запуск начинается с разрешённого процесса, а
+  хвост максимален в состоянии после этого шага. Лемма нужна, чтобы
+  разбирать максимальный запуск по первому шагу.
+\<close>
+
 lemma maximal_run_step:
   assumes "maximal_run P s (p # w)"
   shows "enabled P p s \<and> maximal_run P (exec_op p (the (next_op P p s)) s) w"
@@ -137,6 +214,13 @@ proof -
     using enabled_next_the[OF en] step by simp
   show ?thesis using en rest fin s1_eq by (auto simp: maximal_run_def)
 qed
+
+
+text \<open>
+  В терминальном состоянии единственный максимальный запуск — пустой.
+  Лемма нужна как базовый случай покрытия: из конца исполнения поиск
+  возвращает пустую последовательность.
+\<close>
 
 lemma terminal_maximal_nil:
   assumes "terminal P s"
@@ -162,6 +246,13 @@ next
   then show "maximal_run P s w" using assms by (simp add: maximal_run_def)
 qed
 
+
+text \<open>
+  Максимальный запуск не может быть собственным префиксом другого
+  максимального запуска: после терминального состояния шаг невозможен.
+  Лемма фиксирует, что максимальные запуски несравнимы по префиксу.
+\<close>
+
 lemma maximal_run_not_prefix:
   assumes max_u: "maximal_run P s u"
     and max_uv: "maximal_run P s (u @ v)"
@@ -182,6 +273,15 @@ proof -
   then show False using fin by (auto simp: terminal_def)
 qed
 
+
+section \<open>Конечность множеств запусков\<close>
+
+text \<open>
+  Множество списков ограниченной длины над конечным алфавитом процессов
+  конечно. Лемма нужна как объемлющее конечное множество для оценок
+  числа максимальных запусков.
+\<close>
+
 lemma finite_bounded_pid_lists:
   "finite {w :: pid list. length w \<le> n \<and> (\<forall>p \<in> set w. p < k)}"
 proof -
@@ -199,6 +299,14 @@ proof -
       by (intro finite_UN_I finite_atMost finite_lists_length_eq) simp
   qed
 qed
+
+
+text \<open>
+  Для программы без переходов множество максимальных запусков из
+  состояния с корректными счётчиками команд конечно: длина ограничена
+  числом оставшихся инструкций, а алфавит — числом процессов. Лемма
+  нужна, чтобы у конечного множества существовал минимальный элемент.
+\<close>
 
 lemma jump_free_maximal_finite:
   assumes jf: "jump_free P"
@@ -221,9 +329,26 @@ proof (rule finite_subset[OF _ finite_bounded_pid_lists
   qed
 qed
 
+
+section \<open>Порядок поиска в глубину\<close>
+
+text \<open>
+  Отношение \<open>dfs_before u v\<close> означает, что последовательности \<open>u\<close> и
+  \<open>v\<close> имеют общий префикс, после которого в \<open>u\<close> стоит меньший
+  идентификатор процесса, чем в \<open>v\<close>. Это порядок обхода в глубину:
+  поиск сначала пробует меньшие номера процессов. Определение нужно,
+  чтобы выделить лексикографически первый представитель класса трасс.
+\<close>
+
 definition dfs_before :: "pid list \<Rightarrow> pid list \<Rightarrow> bool" where
   "dfs_before u v \<longleftrightarrow>
      (\<exists>xs a b ys zs. u = xs @ a # ys \<and> v = xs @ b # zs \<and> a < b)"
+
+
+text \<open>
+  Приписывание одной и той же головы сохраняет порядок \<open>dfs_before\<close>.
+  Лемма нужна, чтобы сравнивать продолжения после общего первого шага.
+\<close>
 
 lemma dfs_before_cons_same:
   "dfs_before (p # u) (p # v) \<longleftrightarrow> dfs_before u v"
@@ -253,6 +378,13 @@ next
     using \<open>a < b\<close> by (auto simp: dfs_before_def intro: exI[where x = "p # xs"])
 qed
 
+
+text \<open>
+  Порядок \<open>dfs_before\<close> иррефлексивен: последовательность не
+  предшествует себе. Лемма нужна при доказательстве существования
+  минимального элемента.
+\<close>
+
 lemma dfs_before_irrefl:
   "\<not> dfs_before w w"
 proof
@@ -264,10 +396,25 @@ proof
   then show False using \<open>a < b\<close> by simp
 qed
 
+
+text \<open>
+  Группа технических лемм о списках. Они нужны только для доказательства
+  транзитивности \<open>dfs_before\<close>: сравниваются позиции первого различия.
+\<close>
+
+text \<open>При положительном \<open>k\<close> взятие \<open>k\<close> элементов сохраняет голову списка.\<close>
+
 lemma take_cons_diff:
   assumes "0 < k"
   shows "take k (b # zs) = b # take (k - 1) zs"
   using assms by (cases k) simp_all
+
+
+text \<open>
+  Если два разложения списка совпадают и первый префикс короче второго,
+  второй префикс восстанавливается как продолжение первого. Лемма нужна
+  в случае, когда точки различия двух пар лежат на разной глубине.
+\<close>
 
 lemma append_cons_eq_take:
   assumes "xs @ b # zs = xs2 @ c # ys2" and "length xs < length xs2"
@@ -284,6 +431,13 @@ proof -
   qed
   finally show ?thesis .
 qed
+
+
+text \<open>
+  Если два разложения совпадают и префиксы одной длины, то префиксы и
+  следующие элементы совпадают. Лемма нужна в случае одинаковой глубины
+  различия.
+\<close>
 
 lemma append_cons_eq_nth:
   assumes eq: "xs @ b # zs = xs2 @ c # ys2" and len: "length xs = length xs2"
@@ -302,6 +456,13 @@ next
   moreover have "x = x2" using Cons.prems xs2 by simp
   ultimately show ?case using xs2 by simp
 qed
+
+
+text \<open>
+  Порядок \<open>dfs_before\<close> транзитивен. Доказательство сравнивает глубины
+  первого различия в двух парах. Транзитивность нужна, чтобы минимум
+  конечного множества был определён корректно.
+\<close>
 
 lemma dfs_before_trans:
   assumes uv: "dfs_before u v" and vw: "dfs_before v w"
@@ -338,6 +499,13 @@ proof -
   qed
 qed
 
+
+text \<open>
+  Если непустые последовательности связаны порядком \<open>dfs_before\<close>, то
+  либо голова первой меньше, либо головы равны и хвосты снова связаны
+  тем же порядком. Лемма раскрывает лексикографический характер порядка.
+\<close>
+
 lemma dfs_before_hd:
   assumes "dfs_before u v" and "u \<noteq> []" and "v \<noteq> []"
   shows "hd u < hd v \<or> (hd u = hd v \<and> dfs_before (tl u) (tl v))"
@@ -362,6 +530,16 @@ text \<open>
   A nonempty finite set of runs has a lexicographically minimal element.
   The maximality assumptions are kept for the callers; the order argument
   itself only needs finiteness and nonemptiness.
+\<close>
+
+
+text \<open>
+  У непустого конечного множества есть элемент, которому ни один другой
+  элемент множества не предшествует в порядке \<open>dfs_before\<close>.
+  Предположения о максимальности сохранены для вызывающих лемм; само
+  рассуждение о порядке требует лишь конечности и непустоты. Лемма нужна,
+  чтобы у класса максимальных линеаризаций существовал первый
+  представитель.
 \<close>
 
 lemma dfs_minimal_exists:
@@ -420,15 +598,38 @@ next
   qed
 qed
 
+
+section \<open>Первый представитель класса\<close>
+
+text \<open>
+  Предикат \<open>dfs_first P s w\<close> означает, что \<open>w\<close> — максимальный запуск и
+  среди всех максимальных запусков, эквивалентных ему, нет
+  последовательности, предшествующей \<open>w\<close> в порядке поиска в глубину.
+  Это лексикографически первый максимальный представитель своего класса.
+  Определение нужно, потому что именно этот представитель остаётся
+  бодрствующим при поиске со множествами сна.
+\<close>
+
 definition dfs_first :: "program \<Rightarrow> state \<Rightarrow> pid list \<Rightarrow> bool" where
   "dfs_first P s w \<longleftrightarrow>
      maximal_run P s w \<and>
      (\<forall>w'. maximal_run P s w' \<and> trace_equiv P s w w' \<longrightarrow> \<not> dfs_before w' w)"
 
+
+text \<open>
+  Группа лемм о сохранении длины. Они нужны, чтобы эквивалентные запуски
+  одновременно укладывались в одно и то же топливо.
+\<close>
+
+text \<open>Смежный обмен сохраняет длину последовательности.\<close>
+
 lemma adjacent_swap_length:
   assumes "adjacent_swap P s u v"
   shows "length u = length v"
   using assms by (cases) simp
+
+
+text \<open>Эквивалентные трассы имеют одинаковую длину.\<close>
 
 lemma trace_equiv_length:
   assumes "trace_equiv P s u v"
@@ -445,6 +646,14 @@ proof -
     then show ?case using step.hyps by simp
   qed
 qed
+
+
+text \<open>
+  Множество максимальных запусков, эквивалентных данному максимальному
+  запуску, конечно: все они той же длины и используют ограниченный
+  алфавит процессов. Лемма нужна для существования первого представителя
+  без предположения об отсутствии переходов.
+\<close>
 
 lemma maximal_equiv_finite:
   assumes max: "maximal_run P s w"
@@ -464,6 +673,14 @@ proof (rule finite_subset[OF _ finite_bounded_pid_lists
       by simp
   qed
 qed
+
+
+text \<open>
+  Для любого максимального запуска существует эквивалентный запуск,
+  являющийся первым в своём классе. Лемма выбирает минимальный элемент
+  конечного класса эквивалентности и нужна как свидетель покрытия:
+  достаточно исследовать первый представитель.
+\<close>
 
 lemma dfs_first_exists:
   assumes max: "maximal_run P s w"
@@ -497,14 +714,41 @@ proof -
 qed
 
 
+
+section \<open>Пути поиска и накопление сна\<close>
+
+text \<open>
+  Множество \<open>sleep_before P s Sleep p\<close> — сон, накопленный к моменту,
+  когда поиск рассматривает процесс \<open>p\<close>: исходный сон плюс все меньшие
+  разрешённые и ещё не спавшие процессы. Определение моделирует цикл
+  проверщика, который после исследования процесса добавляет его в сон
+  родителя, и нужно для описания пути поиска в глубину.
+\<close>
+
 definition sleep_before :: "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> pid \<Rightarrow> pid set" where
   "sleep_before P s Sleep p =
      Sleep \<union> {q. q < p \<and> enabled P q s \<and> q \<notin> Sleep}"
+
+
+text \<open>
+  Множество \<open>sleep_after_choice\<close> — сон дочернего состояния после выбора
+  процесса \<open>p\<close>: сначала к сну добавляются меньшие разрешённые процессы,
+  затем сон обновляется операцией выбранного процесса. Определение нужно,
+  чтобы рекурсивно описывать путь поиска.
+\<close>
 
 definition sleep_after_choice ::
   "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> pid \<Rightarrow> pid set" where
   "sleep_after_choice P s Sleep p =
      sleep_update P s (the (next_op P p s)) (sleep_before P s Sleep p)"
+
+
+text \<open>
+  Функция \<open>dfs_sleep_along\<close> вычисляет множество сна после прохождения
+  последовательности процессов, на каждом шаге применяя
+  \<open>sleep_after_choice\<close>. Она нужна, чтобы говорить о сне в конце префикса
+  пути поиска.
+\<close>
 
 fun dfs_sleep_along ::
   "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> pid list \<Rightarrow> pid set" where
@@ -513,6 +757,15 @@ fun dfs_sleep_along ::
      dfs_sleep_along P (exec_op p (the (next_op P p s)) s)
        (sleep_after_choice P s Sleep p) ps"
 
+
+text \<open>
+  Индуктивный предикат \<open>dfs_path\<close> описывает полный путь поиска в
+  глубину: из терминального состояния путь пуст; иначе выбирается
+  разрешённый бодрствующий процесс с допустимым идентификатором, и хвост
+  является путём в дочернем состоянии с обновлённым сном. Предикат нужен
+  как логическая спецификация результата \<open>sleep_explore\<close>.
+\<close>
+
 inductive dfs_path :: "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> pid list \<Rightarrow> bool" where
   nil: "terminal P s \<Longrightarrow> dfs_path P s Sleep []"
 | cons: "\<lbrakk> enabled P p s; p \<notin> Sleep; p < n_procs P;
@@ -520,12 +773,25 @@ inductive dfs_path :: "program \<Rightarrow> state \<Rightarrow> pid set \<Right
              (sleep_after_choice P s Sleep p) v \<rbrakk>
          \<Longrightarrow> dfs_path P s Sleep (p # v)"
 
+
+text \<open>
+  Индуктивный предикат \<open>dfs_prefix\<close> описывает префикс пути поиска: те же
+  шаги, что у \<open>dfs_path\<close>, но без требования терминальности в конце.
+  Предикат нужен, чтобы рассуждать о частичных путях и о сне вдоль них.
+\<close>
+
 inductive dfs_prefix :: "program \<Rightarrow> state \<Rightarrow> pid set \<Rightarrow> pid list \<Rightarrow> bool" where
   nil: "dfs_prefix P s Sleep []"
 | cons: "\<lbrakk> enabled P p s; p \<notin> Sleep; p < n_procs P;
            dfs_prefix P (exec_op p (the (next_op P p s)) s)
              (sleep_after_choice P s Sleep p) v \<rbrakk>
          \<Longrightarrow> dfs_prefix P s Sleep (p # v)"
+
+
+text \<open>
+  Всякий полный путь поиска является префиксом пути. Лемма нужна, чтобы
+  переносить свойства префиксов на полные пути.
+\<close>
 
 lemma dfs_path_prefix:
   assumes "dfs_path P s Sleep w"
@@ -538,6 +804,12 @@ next
   case (cons P p s Sleep v)
   then show ?case by (auto intro: dfs_prefix.cons)
 qed
+
+
+text \<open>
+  Префикс пути поиска является успешным запуском. Лемма нужна, потому
+  что каждый шаг префикса разрешён.
+\<close>
 
 lemma dfs_prefix_run:
   assumes "dfs_prefix P s Sleep w"
@@ -553,6 +825,13 @@ next
     using enabled_next_the[OF en] by simp
   then show ?case using cons.hyps by simp
 qed
+
+
+text \<open>
+  Сон вдоль конкатенации равен сну вдоль хвоста, начатому со сна после
+  префикса, если префикс успешно исполняется. Лемма нужна, чтобы
+  разбивать путь на префикс и продолжение.
+\<close>
 
 lemma dfs_sleep_along_append:
   assumes "run P s u = Some s'"
@@ -582,6 +861,14 @@ next
   finally show ?case by simp
 qed
 
+
+text \<open>
+  Если \<open>u\<close> — префикс пути, после него процесс \<open>p\<close> разрешён, бодрствует
+  относительно накопленного сна и имеет допустимый идентификатор, то
+  \<open>u\<close> с приписанным \<open>p\<close> тоже префикс пути. Лемма нужна, чтобы
+  наращивать путь первого представителя класса.
+\<close>
+
 lemma dfs_prefix_snoc:
   assumes pref: "dfs_prefix P s Sleep u"
     and runu: "run P s u = Some s'"
@@ -610,9 +897,24 @@ next
   then show ?case using cons.hyps by (auto intro: dfs_prefix.cons)
 qed
 
+
+text \<open>
+  Группа лемм, разворачивающих накопление сна. Они нужны при разборе
+  цикла \<open>sleep_from\<close> по номеру процесса.
+\<close>
+
+text \<open>Процесс принадлежит \<open>sleep_before\<close> для себя тогда и только тогда, когда он уже спал.\<close>
+
 lemma sleep_before_self:
   "p \<in> sleep_before P s Sleep p \<longleftrightarrow> p \<in> Sleep"
   by (auto simp: sleep_before_def)
+
+
+text \<open>
+  Переход от процесса \<open>p\<close> к \<open>Suc p\<close> добавляет \<open>p\<close> в накопленный сон
+  в точности тогда, когда \<open>p\<close> разрешён и ещё не спал. Лемма описывает
+  шаг цикла проверщика.
+\<close>
 
 lemma sleep_before_Suc:
   "sleep_before P s Sleep (Suc p) =
@@ -661,10 +963,22 @@ next
   then show ?thesis using eq by simp
 qed
 
+
+text \<open>Определение \<open>sleep_after_choice\<close> совпадает с обновлением сна после накопления меньших процессов.\<close>
+
 lemma sleep_after_choice_eq:
   "sleep_after_choice P s Sleep p =
      sleep_update P s (the (next_op P p s)) (sleep_before P s Sleep p)"
   by (simp add: sleep_after_choice_def)
+
+
+section \<open>Соответствие поиска и путей\<close>
+
+text \<open>
+  Всякая последовательность из \<open>sleep_from\<close> непуста. Лемма нужна, чтобы
+  у найденного запуска существовала голова при рассуждениях о порядке
+  процессов.
+\<close>
 
 lemma sleep_from_nonempty:
   assumes "w \<in> sleep_from fuel P s Sleep ps"
@@ -704,6 +1018,13 @@ next
     qed
   qed
 qed
+
+
+text \<open>
+  Обход процессов, начиная с \<open>p\<close> при сне \<open>sleep_before p\<close>, даёт
+  подмножество полного обхода с исходным сном. Лемма нужна, чтобы
+  найденный на хвосте запуск принадлежал полному поиску.
+\<close>
 
 lemma sleep_from_tail_subset:
   assumes "p \<le> n_procs P"
@@ -770,6 +1091,13 @@ next
     then show ?thesis using ih by blast
   qed
 qed
+
+
+text \<open>
+  Если найденный полным обходом запуск имеет голову не меньше \<open>p\<close>, то
+  он принадлежит обходу, начинающемуся с \<open>p\<close> при накопленном сне.
+  Вспомогательная формулировка с кванторами нужна для индукции по \<open>p\<close>.
+\<close>
 
 lemma sleep_from_head_ge_nat:
   shows "\<forall>w. p \<le> n_procs P \<longrightarrow>
@@ -855,12 +1183,27 @@ next
   qed
 qed
 
+
+text \<open>
+  Та же оценка головы в форме с явными предположениями. Лемма нужна,
+  чтобы отнести путь с головой \<open>p\<close> к хвосту обхода, начинающемуся с
+  этого процесса.
+\<close>
+
 lemma sleep_from_head_ge:
   assumes p_le: "p \<le> n_procs P"
     and mem: "w \<in> sleep_from fuel P s Sleep [0..<n_procs P]"
     and head: "p \<le> hd w"
   shows "w \<in> sleep_from fuel P s (sleep_before P s Sleep p) [p..<n_procs P]"
   using sleep_from_head_ge_nat[where p = p] p_le mem head by blast
+
+
+text \<open>
+  Если дочерний поиск возвращает только пути \<open>dfs_path\<close>, то обход
+  хвоста списка процессов тоже возвращает пути. Индукция идёт по числу
+  оставшихся процессов. Лемма нужна для корректности соответствия поиска
+  и путей.
+\<close>
 
 lemma sleep_from_tail_path_nat:
   assumes ih: "\<And>s Sleep w. w \<in> sleep_explore fuel P s Sleep \<Longrightarrow> dfs_path P s Sleep w"
@@ -962,6 +1305,12 @@ next
   qed
 qed
 
+
+text \<open>
+  Следствие предыдущей леммы с фиксированным начальным процессом \<open>p\<close>.
+  Оно нужно как шаг индукции для \<open>sleep_explore_dfs_path\<close>.
+\<close>
+
 lemma sleep_from_tail_path:
   assumes ih: "\<And>s Sleep w. w \<in> sleep_explore fuel P s Sleep \<Longrightarrow> dfs_path P s Sleep w"
     and p_le: "p \<le> n_procs P"
@@ -974,6 +1323,13 @@ proof -
     by (rule sleep_from_tail_path_nat[OF ih, where d = "n_procs P - p"])
   show ?thesis using nat p_le mem by simp
 qed
+
+
+text \<open>
+  Всякая последовательность, найденная \<open>sleep_explore\<close>, является путём
+  поиска \<open>dfs_path\<close>. Лемма показывает, что реализация поиска
+  удовлетворяет логической спецификации пути.
+\<close>
 
 lemma sleep_explore_dfs_path:
   "w \<in> sleep_explore fuel P s Sleep \<Longrightarrow> dfs_path P s Sleep w"
@@ -1006,6 +1362,14 @@ next
     qed
   qed
 qed
+
+
+text \<open>
+  Непустой путь поиска, длина которого укладывается в топливо и голова
+  которого не меньше \<open>p\<close>, принадлежит обходу \<open>sleep_from\<close>, начиная с
+  процесса \<open>p\<close>. Лемма нужна для полноты: специфицированный путь
+  действительно находится поиском.
+\<close>
 
 lemma dfs_path_in_from:
   assumes path: "dfs_path P s Sleep w"
@@ -1090,6 +1454,14 @@ next
     by (rule sleep_from_head_ge[OF p_le from0])
 qed
 
+
+text \<open>
+  Всякий путь поиска, длина которого укладывается в топливо,
+  принадлежит множеству \<open>sleep_explore\<close>. Вместе с
+  \<open>sleep_explore_dfs_path\<close> это даёт взаимное соответствие поиска и
+  путей при достаточном топливе.
+\<close>
+
 lemma dfs_path_explore:
   assumes path: "dfs_path P s Sleep w" and fuel: "length w \<le> fuel"
   shows "w \<in> sleep_explore fuel P s Sleep"
@@ -1113,6 +1485,13 @@ next
     using fuel_eq \<open>\<not> terminal P s\<close> by (simp add: proc_order_def)
 qed
 
+
+text \<open>
+  Эквивалентность сохраняет максимальность: если \<open>u\<close> максимален и
+  эквивалентен \<open>v\<close>, то \<open>v\<close> тоже максимален. Лемма нужна, потому что
+  смежный обмен сохраняет исход запуска и терминальность конца.
+\<close>
+
 lemma trace_equiv_maximal:
   assumes max: "maximal_run P s u" and eqv: "trace_equiv P s u v"
   shows "maximal_run P s v"
@@ -1123,16 +1502,41 @@ proof -
   then show ?thesis using fin by (simp add: maximal_run_def)
 qed
 
+
+text \<open>
+  Если \<open>a < b\<close>, то последовательность с общим префиксом и головой \<open>a\<close>
+  предшествует последовательности с головой \<open>b\<close>. Лемма нужна, чтобы
+  явно строить меньший представитель после перестановки.
+\<close>
+
 lemma dfs_before_append_same:
   assumes "a < b"
   shows "dfs_before (xs @ a # ys) (xs @ b # zs)"
   using assms by (auto simp: dfs_before_def)
+
+
+section \<open>Независимые отрезки и происхождение сна\<close>
+
+text \<open>
+  Индуктивный предикат \<open>indep_seg P s p a u\<close> означает, что
+  последовательность \<open>u\<close> состоит из шагов процессов, отличных от \<open>p\<close>,
+  каждый из которых разрешён и независим от операции \<open>a\<close> процесса
+  \<open>p\<close>. Такой отрезок можно переставить с шагом \<open>p\<close>. Предикат нужен,
+  чтобы описать участок запуска, на котором процесс \<open>p\<close> остаётся
+  спящим, потому что его операция независима от выполненных шагов.
+\<close>
 
 inductive indep_seg :: "program \<Rightarrow> state \<Rightarrow> pid \<Rightarrow> op \<Rightarrow> pid list \<Rightarrow> bool" where
   nil: "indep_seg P s p a []"
 | cons: "\<lbrakk> q \<noteq> p; next_op P q s = Some b; independent_ops b a; enabled P q s;
            indep_seg P (exec_op q b s) p a u \<rbrakk>
          \<Longrightarrow> indep_seg P s p a (q # u)"
+
+
+text \<open>
+  Независимый отрезок является успешным запуском. Лемма нужна, потому
+  что каждый шаг отрезка разрешён.
+\<close>
 
 lemma indep_seg_run:
   assumes "indep_seg P s p a u"
@@ -1147,6 +1551,13 @@ next
     using cons.hyps by (simp add: step_def enabled_def)
   then show ?case using cons.hyps by simp
 qed
+
+
+text \<open>
+  После независимого отрезка процесс \<open>p\<close> остаётся разрешённым и
+  сохраняет ту же следующую операцию \<open>a\<close>. Лемма нужна, чтобы шаг \<open>p\<close>
+  можно было выполнить и после отрезка, и до него.
+\<close>
 
 lemma indep_seg_preserve:
   assumes seg: "indep_seg P s p a u"
@@ -1176,6 +1587,14 @@ next
   show ?case
     by (rule cons.hyps(6)[OF run_tail en1 np1])
 qed
+
+
+text \<open>
+  Независимый отрезок коммутирует с последующим шагом процесса \<open>p\<close>:
+  запуски \<open>u @ p # v\<close> и \<open>p # u @ v\<close> эквивалентны. Лемма нужна, чтобы
+  переставить спящий процесс вперёд и получить меньший представитель
+  класса.
+\<close>
 
 lemma indep_seg_commute:
   assumes seg: "indep_seg P s p a u"
@@ -1247,6 +1666,16 @@ proof -
   show ?thesis using gen seg en np run_u run_tail by blast
 qed
 
+
+text \<open>
+  Если процесс \<open>p\<close> остался во сне после шага другого процесса \<open>q\<close> и
+  разрешён после этого шага, то он был разрешён и до шага. Лемма нужна,
+  чтобы поднимать разрешённость спящего процесса назад по независимому
+  отрезку. Для операций с памятью и локальных операций разрешённость
+  не зависит от чужого шага; для мьютекса независимость гарантирует, что
+  чужой шаг не менял владельца.
+\<close>
+
 lemma sleep_update_enabled_back:
   assumes sleep: "p \<in> sleep_update P s a Sleep"
     and en_after: "enabled P p (exec_op q a s)"
@@ -1310,6 +1739,17 @@ proof -
   qed
   then show ?thesis using np0 by (simp add: enabled_def)
 qed
+
+
+text \<open>
+  Если в конце префикса пути процесс \<open>p\<close> спит и разрешён, то либо он
+  спал уже в начале и весь префикс является независимым отрезком для
+  его операции, либо в префиксе есть более поздний процесс \<open>r > p\<close>,
+  после выбора которого \<open>p\<close> был разрешён, независим от шага \<open>r\<close> и
+  далее шёл независимый отрезок. Лемма объясняет происхождение сна и
+  нужна, чтобы из сна первого представителя получить противоречие с
+  минимальностью.
+\<close>
 
 lemma dfs_prefix_sleep_origin:
   assumes path: "dfs_prefix P s Sleep u"
@@ -1442,6 +1882,12 @@ next
   qed
 qed
 
+
+text \<open>
+  Полный путь поиска является успешным запуском. Лемма нужна, чтобы
+  путь можно было рассматривать как исполнение программы.
+\<close>
+
 lemma dfs_path_run:
   assumes "dfs_path P s Sleep w"
   shows "run P s w \<noteq> None"
@@ -1457,11 +1903,24 @@ next
   then show ?case using cons.hyps by simp
 qed
 
+
+text \<open>
+  Если конкатенация максимальна и префикс успешен, то хвост максимален
+  в достигнутом состоянии. Лемма нужна при разборе максимального запуска
+  вдоль префикса пути.
+\<close>
+
 lemma maximal_run_append_left:
   assumes "maximal_run P s (u @ v)"
     and "run P s u = Some s'"
   shows "maximal_run P s' v"
   using assms by (auto simp: maximal_run_def run_append)
+
+
+text \<open>
+  То же происхождение сна, что в \<open>dfs_prefix_sleep_origin\<close>, но для
+  полного пути. Лемма получается переходом от пути к префиксу.
+\<close>
 
 lemma dfs_path_sleep_origin:
   assumes path: "dfs_path P s Sleep u"
@@ -1479,6 +1938,19 @@ lemma dfs_path_sleep_origin:
             indep_seg P (exec_op r (the (next_op P r s1)) s1) p
               (the (next_op P p s1)) u2)"
   by (rule dfs_prefix_sleep_origin[OF dfs_path_prefix[OF path] runu insleep en])
+
+
+section \<open>Первый представитель остаётся бодрствующим\<close>
+
+text \<open>
+  Если \<open>u @ p # rest\<close> — первый представитель класса, \<open>u\<close> — префикс
+  пути из пустого сна и префикс успешно исполняется, то процесс \<open>p\<close> не
+  спит после \<open>u\<close>. Иначе происхождение сна дало бы процесс с большим
+  номером \<open>r > p\<close> и независимый отрезок; перестановка шага \<open>p\<close> вперёд дала бы
+  эквивалентный максимальный запуск, предшествующий исходному в порядке
+  \<open>dfs_before\<close>, что противоречит минимальности. Лемма — ключевой шаг
+  покрытия: первый представитель никогда не отсекается сном.
+\<close>
 
 lemma dfs_first_awake:
   assumes first: "dfs_first P s0 (u @ p # rest)"
@@ -1596,6 +2068,15 @@ proof
   then show False using smaller by simp
 qed
 
+
+text \<open>
+  Если \<open>w\<close> — первый представитель, \<open>w = u @ v\<close>, \<open>u\<close> — префикс пути
+  из пустого сна и префикс успешен, то хвост \<open>v\<close> является путём поиска
+  из достигнутого состояния с накопленным сном. Индукция идёт по хвосту:
+  очередной процесс бодрствует по \<open>dfs_first_awake\<close>, поэтому путь
+  наращивается. Лемма нужна, чтобы весь первый представитель был путём.
+\<close>
+
 lemma dfs_first_suffix_path:
   assumes first: "dfs_first P s w"
     and decomp: "w = u @ v"
@@ -1654,6 +2135,13 @@ next
   qed
 qed
 
+
+text \<open>
+  Первый представитель класса является путём поиска из пустого сна.
+  Лемма следует из \<open>dfs_first_suffix_path\<close> при пустом префиксе и нужна,
+  чтобы затем поместить этот представитель в результат \<open>sleep_explore\<close>.
+\<close>
+
 lemma dfs_first_is_path:
   assumes first: "dfs_first P s w"
   shows "dfs_path P s {} w"
@@ -1665,6 +2153,19 @@ proof -
     by (rule dfs_first_suffix_path[OF first decomp pref0 run0])
   then show ?thesis by simp
 qed
+
+
+section \<open>Теорема покрытия\<close>
+
+text \<open>
+  Для любого максимального запуска, длина которого укладывается в
+  топливо, поиск со множествами сна из пустого начального сна находит
+  эквивалентный запуск. Доказательство берёт первый представитель
+  класса, показывает, что он является путём, и помещает его в
+  \<open>sleep_explore\<close>. Теорема — главный результат файла: множества сна
+  сохраняют покрытие классов Мазуркевича, в том числе для программ с
+  переходами.
+\<close>
 
 theorem sleep_explore_covers:
   assumes max: "maximal_run P s w"
@@ -1684,6 +2185,14 @@ proof -
       using mem eqv by simp
   qed
 qed
+
+
+text \<open>
+  Для программы без переходов достаточно топлива, не меньшего числа
+  оставшихся инструкций: поиск покрывает каждый максимальный запуск.
+  Следствие заменяет ограничение на длину запуска оценкой
+  \<open>jump_free_run_bounded\<close>.
+\<close>
 
 corollary sleep_explore_covers_jump_free:
   assumes jf: "jump_free P"

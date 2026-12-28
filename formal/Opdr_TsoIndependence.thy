@@ -10,6 +10,25 @@ text \<open>
   different resources, or neither step is a global write.
 \<close>
 
+text \<open>
+  Структура файла. Сначала задаются ресурсы, локальность и конфликт акторов
+  TSO, а также отношение независимости. Затем доказываются симметрия этих
+  отношений и рамочные свойства шагов процессов и сброса. После этого
+  независимость используется, чтобы сохранить разрешённость, чтение и
+  значения памяти. В конце доказана коммутативность независимых шагов и
+  ромбовидное свойство \<open>tso_diamond\<close>.
+\<close>
+
+section \<open>Ресурсы, локальность и конфликт акторов\<close>
+
+text \<open>
+  Ресурс TSO-операции. Чтение и \<open>Cas\<close> обращаются к памяти переменной.
+  Записи в этой модели локальны: они только кладут значение в буфер.
+  \<open>Lock\<close> и \<open>Unlock\<close> обращаются к мьютексу. Переход и барьер локальны.
+  В отличие от SC-модели, обычная запись ещё не является глобальной
+  записью в память.
+\<close>
+
 fun tso_op_resource :: "op \<Rightarrow> resource" where
   "tso_op_resource (Read x _) = RMem x"
 | "tso_op_resource (WriteConst _ _) = RLocal"
@@ -19,6 +38,13 @@ fun tso_op_resource :: "op \<Rightarrow> resource" where
 | "tso_op_resource (Unlock m) = RMutex m"
 | "tso_op_resource (JumpIfZero _ _) = RLocal"
 | "tso_op_resource Fence = RLocal"
+
+text \<open>
+  Признак глобальной записи операции. Истинно только для \<open>Cas\<close>, \<open>Lock\<close> и
+  \<open>Unlock\<close>. Обычные TSO-записи здесь ложны, потому что они не меняют
+  разделяемую память сразу. Это нужно, чтобы две локальные записи разных
+  процессов считались независимыми.
+\<close>
 
 fun tso_op_write :: "op \<Rightarrow> bool" where
   "tso_op_write (Read _ _) = False"
@@ -30,11 +56,24 @@ fun tso_op_write :: "op \<Rightarrow> bool" where
 | "tso_op_write (JumpIfZero _ _) = False"
 | "tso_op_write Fence = False"
 
+text \<open>
+  Переменная в голове буфера процесса \<open>p\<close>. Если буфер пуст, результат
+  \<open>None\<close>. Сброс пишет именно эту переменную, поэтому она задаёт ресурс
+  актора \<open>AFlush p\<close>.
+\<close>
+
 definition flush_var :: "tso_state \<Rightarrow> pid \<Rightarrow> var option" where
   "flush_var s p =
      (case tbuf_of s p of
         [] \<Rightarrow> None
       | (x, _) # _ \<Rightarrow> Some x)"
+
+text \<open>
+  Локальность актора в данном состоянии. Процесс локален, если его операция
+  есть локальное чтение из буфера или её ресурс равен \<open>RLocal\<close>. Сброс
+  никогда не локален: он пишет в разделяемую память. Локальный шаг не
+  конфликтует с шагами других акторов.
+\<close>
 
 definition tso_local_actor :: "tso_state \<Rightarrow> tactor \<Rightarrow> op option \<Rightarrow> bool" where
   "tso_local_actor s actor aopt \<longleftrightarrow>
@@ -45,6 +84,12 @@ definition tso_local_actor :: "tso_state \<Rightarrow> tactor \<Rightarrow> op o
            | Some a \<Rightarrow> local_read s p a \<or> tso_op_resource a = RLocal)
       | AFlush _ \<Rightarrow> False)"
 
+text \<open>
+  Ресурс актора. Для процесса это ресурс его операции, если операция есть.
+  Для сброса это память переменной в голове буфера. Значение \<open>None\<close>
+  означает, что актор сейчас не обращается к глобальному ресурсу.
+\<close>
+
 definition tso_actor_resource :: "tso_state \<Rightarrow> tactor \<Rightarrow> op option \<Rightarrow> resource option" where
   "tso_actor_resource s actor aopt =
      (case actor of
@@ -54,17 +99,36 @@ definition tso_actor_resource :: "tso_state \<Rightarrow> tactor \<Rightarrow> o
            | Some a \<Rightarrow> Some (tso_op_resource a))
       | AFlush p \<Rightarrow> map_option RMem (flush_var s p))"
 
+text \<open>
+  Признак глобальной записи актора. Для процесса это \<open>tso_op_write\<close> его
+  операции. Сброс всегда считается записью, потому что он меняет память.
+  Конфликт требует, чтобы хотя бы один из двух акторов был записью.
+\<close>
+
 definition tso_actor_write :: "tactor \<Rightarrow> op option \<Rightarrow> bool" where
   "tso_actor_write actor aopt \<longleftrightarrow>
      (case actor of
         AProc _ \<Rightarrow> (case aopt of None \<Rightarrow> False | Some a \<Rightarrow> tso_op_write a)
       | AFlush _ \<Rightarrow> True)"
 
+text \<open>
+  Операция актора в состоянии. Для процесса это следующая операция, для
+  сброса — \<open>None\<close>. Определение совпадает по смыслу с \<open>tso_actor_op\<close> и
+  используется при вычислении локальности, ресурса и конфликта.
+\<close>
+
 definition tso_actor_op_of :: "program \<Rightarrow> tactor \<Rightarrow> tso_state \<Rightarrow> op option" where
   "tso_actor_op_of P actor s =
      (case actor of
         AProc p \<Rightarrow> tso_next_op P p s
       | AFlush _ \<Rightarrow> None)"
+
+text \<open>
+  Конфликт двух акторов в состоянии \<open>s\<close>. Акторы различны, ни один не
+  локален, они обращаются к одному и тому же существующему ресурсу, и хотя
+  бы один из них выполняет глобальную запись. Два чтения одной переменной
+  не конфликтуют. Конфликт запрещает безопасную перестановку шагов.
+\<close>
 
 definition tso_conflict :: "program \<Rightarrow> tso_state \<Rightarrow> tactor \<Rightarrow> tactor \<Rightarrow> bool" where
   "tso_conflict P s A B \<longleftrightarrow>
@@ -77,8 +141,23 @@ definition tso_conflict :: "program \<Rightarrow> tso_state \<Rightarrow> tactor
      (tso_actor_write A (tso_actor_op_of P A s) \<or>
       tso_actor_write B (tso_actor_op_of P B s))"
 
+text \<open>
+  Независимость двух акторов: они различны и не конфликтуют в состоянии
+  \<open>s\<close>. Независимые шаги можно переставлять, сохраняя конечное состояние.
+  Отношение зависит от состояния, потому что локальность чтения и ресурс
+  сброса определяются буферами.
+\<close>
+
 definition tso_independent :: "program \<Rightarrow> tso_state \<Rightarrow> tactor \<Rightarrow> tactor \<Rightarrow> bool" where
   "tso_independent P s A B \<longleftrightarrow> A \<noteq> B \<and> \<not> tso_conflict P s A B"
+
+section \<open>Симметрия конфликта и независимости\<close>
+
+text \<open>
+  Конфликт симметричен: если \<open>A\<close> конфликтует с \<open>B\<close>, то \<open>B\<close> конфликтует с
+  \<open>A\<close>. Это нужно, чтобы независимость тоже была симметричной и ромб можно
+  было применять в обоих порядках.
+\<close>
 
 lemma tso_conflict_sym:
   assumes conf: "tso_conflict P s A B"
@@ -122,9 +201,20 @@ proof -
     using ne lb la res some wr by blast
 qed
 
+text \<open>
+  Независимость симметрична. Следует из симметрии конфликта и различия
+  акторов.
+\<close>
+
 lemma tso_independent_sym:
   "tso_independent P s A B \<Longrightarrow> tso_independent P s B A"
   by (auto simp: tso_independent_def dest: tso_conflict_sym)
+
+text \<open>
+  Правило введения конфликта: достаточно различия акторов, нелокальности,
+  совпадения ресурсов с некоторым \<open>r\<close> и наличия хотя бы одной записи.
+  Этим правилом в доказательствах строят конфликт из конкретных операций.
+\<close>
 
 lemma tso_conflictI:
   assumes ne: "A \<noteq> B"
@@ -138,6 +228,14 @@ lemma tso_conflictI:
   unfolding tso_conflict_def
   using ne la lb ra rb wr by simp
 
+section \<open>Рамочные свойства шагов процесса и сброса\<close>
+
+text \<open>
+  Два TSO-состояния равны, если совпадают все пять проекций. Лемма нужна
+  в доказательствах коммутативности: равенство состояний сводится к
+  равенству счётчиков, памяти, регистров, владельцев и буферов.
+\<close>
+
 lemma tso_state_eqI:
   assumes "tpc_of s = tpc_of t"
     and "tmem_of s = tmem_of t"
@@ -147,37 +245,74 @@ lemma tso_state_eqI:
   shows "s = t"
   using assms by (cases s; cases t) simp
 
+text \<open>
+  Исполнение операции процесса \<open>p\<close> не меняет программный счётчик другого
+  процесса \<open>q\<close>.
+\<close>
+
 lemma tso_exec_frame_pc:
   "q \<noteq> p \<Longrightarrow> tpc_of (tso_exec_op p a s) q = tpc_of s q"
   by (cases a) (simp_all split: if_splits)
+
+text \<open>
+  Исполнение операции процесса \<open>p\<close> не меняет регистры другого процесса.
+\<close>
 
 lemma tso_exec_frame_reg:
   "q \<noteq> p \<Longrightarrow> treg_of (tso_exec_op p a s) q = treg_of s q"
   by (cases a) (simp_all split: if_splits)
 
+text \<open>
+  Исполнение операции процесса \<open>p\<close> не меняет буфер другого процесса.
+\<close>
+
 lemma tso_exec_frame_buf:
   "q \<noteq> p \<Longrightarrow> tbuf_of (tso_exec_op p a s) q = tbuf_of s q"
   by (cases a) (simp_all split: if_splits)
+
+text \<open>
+  Если операция не является глобальной записью в переменную \<open>x\<close>, то её
+  исполнение не меняет \<open>tmem_of s x\<close>. Единственная операция процесса,
+  которая пишет память, — успешный \<open>Cas\<close>.
+\<close>
 
 lemma tso_exec_frame_mem:
   assumes "tso_op_resource a \<noteq> RMem x \<or> \<not> tso_op_write a"
   shows "tmem_of (tso_exec_op p a s) x = tmem_of s x"
   using assms by (cases a) (simp_all split: if_splits)
 
+text \<open>
+  Операция с локальным ресурсом не меняет разделяемую память целиком.
+\<close>
+
 lemma tso_exec_write_mem:
   "tso_op_resource a = RLocal \<Longrightarrow> tmem_of (tso_exec_op p a s) = tmem_of s"
   by (cases a) simp_all
+
+text \<open>
+  Операция с локальным ресурсом или с ресурсом памяти не меняет владельцев
+  мьютексов. Менять владельца могут только \<open>Lock\<close> и \<open>Unlock\<close>.
+\<close>
 
 lemma tso_exec_write_owner:
   "tso_op_resource a = RLocal \<or> (\<exists>x. tso_op_resource a = RMem x) \<Longrightarrow>
      towner_of (tso_exec_op p a s) = towner_of s"
   by (cases a) (simp_all split: if_splits)
 
+text \<open>
+  Если буфер непуст, сброс записывает голову в память и оставляет хвост.
+  Это развёртка \<open>tso_flush\<close> для непустого буфера.
+\<close>
+
 lemma tso_flush_nonempty:
   assumes "tbuf_of s p = (x, v) # bs"
   shows "tso_flush p s =
     s \<lparr> tmem_of := (tmem_of s)(x := v), tbuf_of := (tbuf_of s)(p := bs) \<rparr>"
   using assms by (simp add: tso_flush_def)
+
+text \<open>
+  Сброс не меняет программные счётчики.
+\<close>
 
 lemma tso_flush_pc [simp]: "tpc_of (tso_flush p s) = tpc_of s"
 proof (cases "tbuf_of s p")
@@ -189,6 +324,10 @@ next
   then show ?thesis by (simp add: tso_flush_nonempty)
 qed
 
+text \<open>
+  Сброс не меняет регистры.
+\<close>
+
 lemma tso_flush_reg [simp]: "treg_of (tso_flush p s) = treg_of s"
 proof (cases "tbuf_of s p")
   case Nil
@@ -199,6 +338,10 @@ next
   then show ?thesis by (simp add: tso_flush_nonempty)
 qed
 
+text \<open>
+  Сброс не меняет владельцев мьютексов.
+\<close>
+
 lemma tso_flush_owner [simp]: "towner_of (tso_flush p s) = towner_of s"
 proof (cases "tbuf_of s p")
   case Nil
@@ -208,6 +351,10 @@ next
   then obtain x v where "tbuf_of s p = (x, v) # bs" by (cases entry) auto
   then show ?thesis by (simp add: tso_flush_nonempty)
 qed
+
+text \<open>
+  Сброс процесса \<open>p\<close> не меняет буфер другого процесса \<open>q\<close>.
+\<close>
 
 lemma tso_flush_other_buf:
   assumes "q \<noteq> p"
@@ -220,6 +367,11 @@ next
   then obtain x v where buf: "tbuf_of s p = (x, v) # bs" by (cases entry) auto
   then show ?thesis using assms by (simp add: tso_flush_nonempty)
 qed
+
+text \<open>
+  Если сброс пишет переменную \<open>y\<close>, то память любой другой переменной \<open>x\<close>
+  не меняется.
+\<close>
 
 lemma tso_flush_mem_other:
   assumes fv: "flush_var s p = Some y" and xy: "x \<noteq> y"
@@ -234,10 +386,23 @@ next
   then show ?thesis using buf xy by (simp add: tso_flush_nonempty)
 qed
 
+text \<open>
+  Если в хвосте буфера нет \<open>x\<close> и голова относится к другой переменной, то
+  и во всём буфере нет \<open>x\<close>. Вспомогательный факт о \<open>latest_buf\<close>.
+\<close>
+
 lemma latest_buf_none_flush:
   assumes "latest_buf bs x = None" and "y \<noteq> x"
   shows "latest_buf ((y, v) # bs) x = None"
   using assms by simp
+
+text \<open>
+  Сброс собственного буфера не меняет значение, которое процесс читает.
+  Если после головы в буфере ещё есть запись \<open>x\<close>, чтение берёт её. Если
+  голова как раз была последней записью \<open>x\<close>, то после сброса то же
+  значение уже лежит в памяти. Иначе чтение и раньше, и позже идёт из
+  памяти, которую сброс другой переменной не меняет.
+\<close>
 
 lemma tso_read_own_flush:
   assumes buf: "tbuf_of s p = (y, v) # bs"
@@ -277,24 +442,48 @@ next
   qed
 qed
 
+text \<open>
+  Шаг процесса \<open>p\<close> не меняет следующую операцию другого процесса.
+\<close>
+
 lemma tso_next_frame_proc:
   assumes "q \<noteq> p"
   shows "tso_next_op P q (tso_exec_op p a s) = tso_next_op P q s"
   using assms by (simp add: tso_next_op_def tso_exec_frame_pc)
 
+text \<open>
+  Сброс не меняет следующую операцию никакого процесса, потому что не
+  меняет программные счётчики.
+\<close>
+
 lemma tso_next_frame_flush:
   "tso_next_op P q (tso_flush p s) = tso_next_op P q s"
   by (simp add: tso_next_op_def)
+
+text \<open>
+  Шаг процесса \<open>p\<close> не меняет признак локального чтения другого процесса:
+  чужой буфер остаётся тем же.
+\<close>
 
 lemma local_read_frame_proc:
   assumes qp: "q \<noteq> p"
   shows "local_read (tso_exec_op p a s) q b = local_read s q b"
   using qp by (cases b) (simp_all add: local_read_def tso_exec_frame_buf)
 
+text \<open>
+  Сброс процесса \<open>p\<close> не меняет признак локального чтения другого процесса.
+\<close>
+
 lemma local_read_frame_flush_other:
   assumes qp: "q \<noteq> p"
   shows "local_read (tso_flush p s) q b = local_read s q b"
   using qp by (cases b) (simp_all add: local_read_def tso_flush_other_buf)
+
+text \<open>
+  Разрешённость операции процесса зависит только от его буфера и от
+  владельцев мьютексов. Если эти данные совпадают в двух состояниях,
+  разрешённость переносится.
+\<close>
 
 lemma tso_enabled_op_frame_buf:
   assumes "tbuf_of t p = tbuf_of s p"
@@ -303,10 +492,22 @@ lemma tso_enabled_op_frame_buf:
   shows "tso_enabled_op P p a t"
   using assms by (cases a) auto
 
+text \<open>
+  Шаг процесса \<open>p\<close> не меняет переменную в голове буфера другого процесса.
+\<close>
+
 lemma flush_var_frame_proc:
   assumes "q \<noteq> p"
   shows "flush_var (tso_exec_op p a s) q = flush_var s q"
   using assms by (simp add: flush_var_def tso_exec_frame_buf)
+
+section \<open>Достаточные условия независимости\<close>
+
+text \<open>
+  Достаточное условие независимости: акторы различны, и либо один из них
+  локален, либо их ресурсы различны, либо ни один не является записью.
+  Это прямое отрицание определения конфликта.
+\<close>
 
 lemma tso_writes_independent:
   assumes "A \<noteq> B"
@@ -319,6 +520,11 @@ lemma tso_writes_independent:
   shows "tso_independent P s A B"
   using assms by (auto simp: tso_independent_def tso_conflict_def)
 
+text \<open>
+  Две TSO-записи разных процессов независимы: обе локальны, потому что
+  только добавляют значения в свои буферы.
+\<close>
+
 lemma two_tso_writes_independent:
   assumes "p \<noteq> q"
     and "tso_next_op P p s = Some (WriteConst x v)"
@@ -327,6 +533,11 @@ lemma two_tso_writes_independent:
   using assms
   by (simp add: tso_independent_def tso_conflict_def tso_local_actor_def
         tso_actor_op_of_def tso_op_resource.simps)
+
+text \<open>
+  Локальное чтение процесса независимо от любого другого актора: оно не
+  обращается к разделяемой памяти.
+\<close>
 
 lemma local_read_independent:
   assumes pq: "AProc p \<noteq> B"
@@ -337,6 +548,11 @@ lemma local_read_independent:
   by (simp add: tso_independent_def tso_conflict_def tso_local_actor_def
         tso_actor_op_of_def)
 
+text \<open>
+  Как исполнение операции меняет собственный буфер процесса: запись
+  добавляет пару в хвост, остальные операции буфер не меняют.
+\<close>
+
 lemma tso_exec_buf_self:
   "tbuf_of (tso_exec_op p a s) p =
      (case a of
@@ -344,6 +560,14 @@ lemma tso_exec_buf_self:
       | WriteRegAdd x r d \<Rightarrow> tbuf_of s p @ [(x, treg_of s p r + d)]
       | _ \<Rightarrow> tbuf_of s p)"
   by (cases a) (simp_all split: if_splits)
+
+section \<open>Сохранение памяти, чтения и разрешённости\<close>
+
+text \<open>
+  Если процесс \<open>q\<close> делает нелокальное чтение \<open>x\<close>, а независимый процесс
+  \<open>p\<close> делает свой шаг, то память \<open>x\<close> не меняется. Иначе шаг \<open>p\<close> был бы
+  глобальной записью той же переменной и возник бы конфликт.
+\<close>
 
 lemma tso_nonlocal_read_mem_stable_proc:
   assumes pq: "p \<noteq> q"
@@ -384,6 +608,12 @@ next
   then show ?thesis using ind by simp
 qed
 
+text \<open>
+  Независимый сброс не меняет память переменной, которую другой процесс
+  читает нелокально. Если сброс пишет другую переменную, память \<open>x\<close>
+  сохраняется по рамочному свойству. Если ту же, возникает конфликт.
+\<close>
+
 lemma tso_nonlocal_read_mem_stable_flush:
   assumes ind: "tso_independent P s (AFlush p) (AProc q)"
     and en: "tso_enabled P (AFlush p) s"
@@ -422,6 +652,11 @@ next
   then show ?thesis using ind by simp
 qed
 
+text \<open>
+  Независимый шаг другого процесса не меняет память переменной, к которой
+  готовится \<open>Cas\<close>. Иначе этот шаг был бы конфликтующей записью.
+\<close>
+
 lemma tso_cas_mem_stable:
   assumes pq: "p \<noteq> q"
     and ind: "tso_independent P s (AProc p) (AProc q)"
@@ -453,6 +688,10 @@ next
   then show ?thesis using ind by (simp add: tso_independent_def)
 qed
 
+text \<open>
+  Независимый сброс не меняет память переменной чужого \<open>Cas\<close>.
+\<close>
+
 lemma tso_cas_mem_stable_flush:
   assumes ind: "tso_independent P s (AFlush p) (AProc q)"
     and en: "tso_enabled P (AFlush p) s"
@@ -483,6 +722,11 @@ next
     by (rule tso_conflictI[OF ne la lb ra rb]) (simp add: wr)
   then show ?thesis using ind by (simp add: tso_independent_def)
 qed
+
+text \<open>
+  Если процесс \<open>q\<close> собирается выполнить операцию над мьютексом \<open>m\<close>, то
+  независимый шаг другого процесса не меняет владельца \<open>m\<close>.
+\<close>
 
 lemma tso_owner_stable_proc:
   assumes pq: "p \<noteq> q"
@@ -516,6 +760,12 @@ next
     by (rule tso_conflictI[OF ne la lb ra rb]) (simp add: wr)
   then show ?thesis using ind by (simp add: tso_independent_def)
 qed
+
+text \<open>
+  Если операция процесса \<open>q\<close> разрешена, то после независимого шага другого
+  процесса она остаётся разрешённой. Для \<open>Lock\<close> и \<open>Unlock\<close> сохраняется
+  владелец, для операций с пустым буфером сохраняется чужой буфер.
+\<close>
 
 lemma tso_enabled_op_after_proc:
   assumes pq: "p \<noteq> q"
@@ -565,6 +815,13 @@ next
   then show ?thesis using en by simp
 qed
 
+text \<open>
+  Разрешённая операция процесса остаётся разрешённой после независимого
+  сброса. Чужой сброс не меняет буфер и владельцев. Собственный сброс
+  возможен только при непустом буфере, а тогда \<open>Lock\<close>, \<open>Cas\<close> и \<open>Fence\<close>
+  и так не были разрешены.
+\<close>
+
 lemma tso_enabled_op_after_flush:
   assumes ind: "tso_independent P s (AFlush p) (AProc q)"
     and enf: "tso_enabled P (AFlush p) s"
@@ -612,6 +869,12 @@ next
     then show ?thesis using en by simp
   qed
 qed
+
+text \<open>
+  Если актор \<open>B\<close> разрешён и независимый актор \<open>A\<close> делает шаг, то \<open>B\<close>
+  остаётся разрешённым в новом состоянии. Это ключевое свойство для
+  перестановки шагов: второй актор не теряет возможность исполниться.
+\<close>
 
 lemma tso_enabled_after:
   assumes ind: "tso_independent P s A B"
@@ -699,6 +962,12 @@ next
   show ?thesis using Bflush qn buf' by (simp add: flush_enabled_iff)
 qed
 
+text \<open>
+  Независимый шаг другого процесса не меняет значение, которое процесс
+  читает. Локальное чтение зависит только от своего буфера, нелокальное —
+  от памяти, которую независимый шаг не меняет.
+\<close>
+
 lemma tso_read_after_proc:
   assumes pq: "p \<noteq> q"
     and ind: "tso_independent P s (AProc p) (AProc q)"
@@ -730,6 +999,12 @@ next
     using buf none by (simp add: tso_read_def)
   ultimately show ?thesis using mem by simp
 qed
+
+text \<open>
+  Независимый сброс не меняет значение чтения процесса. Собственный сброс
+  сохраняет читаемое значение по лемме \<open>tso_read_own_flush\<close>. Чужой сброс
+  сохраняет буфер читателя и, при независимости, нужную ячейку памяти.
+\<close>
 
 lemma tso_read_after_flush:
   assumes ind: "tso_independent P s (AFlush p) (AProc q)"
@@ -771,12 +1046,24 @@ next
   qed
 qed
 
+section \<open>Коммутативность независимых шагов\<close>
+
+text \<open>
+  Как исполнение операции меняет собственный счётчик процесса: переход
+  ставит цель или следующий адрес, остальные операции увеличивают счётчик.
+\<close>
+
 lemma tso_exec_pc_self:
   "tpc_of (tso_exec_op p a s) p =
      (case a of
         JumpIfZero r t \<Rightarrow> if treg_of s p r = 0 then t else Suc (tpc_of s p)
       | _ \<Rightarrow> Suc (tpc_of s p))"
   by (cases a) simp_all
+
+text \<open>
+  Как исполнение операции меняет регистры процесса: чтение и \<open>Cas\<close> пишут
+  целевой регистр, остальные операции регистры не меняют.
+\<close>
 
 lemma tso_exec_reg_self:
   "treg_of (tso_exec_op p a s) p r =
@@ -786,6 +1073,12 @@ lemma tso_exec_reg_self:
           if r = r' then (if tmem_of s x = e then 1 else 0) else treg_of s p r
       | _ \<Rightarrow> treg_of s p r)"
   by (cases a) (simp_all split: if_splits)
+
+text \<open>
+  Независимые операции двух разных процессов коммутируют: исполнение в
+  любом порядке даёт одно и то же состояние. Доказательство сравнивает
+  все проекции и использует сохранение чтения, памяти \<open>Cas\<close> и владельцев.
+\<close>
 
 lemma tso_commute_procs:
   assumes pq: "p \<noteq> q"
@@ -1051,10 +1344,20 @@ proof (rule tso_state_eqI)
   qed
 qed
 
+text \<open>
+  После сброса непустого буфера собственный буфер процесса равен хвосту.
+\<close>
+
 lemma tso_flush_buf_self:
   assumes "tbuf_of s p = (x, v) # bs"
   shows "tbuf_of (tso_flush p s) p = bs"
   using assms by (simp add: tso_flush_nonempty)
+
+text \<open>
+  Шаг процесса коммутирует с независимым сбросом другого процесса.
+  Сброс не меняет локальные данные процесса, а шаг процесса не меняет
+  чужой буфер; конфликт по памяти исключается независимостью.
+\<close>
 
 lemma tso_commute_proc_flush_other:
   assumes pq: "p \<noteq> q"
@@ -1233,10 +1536,26 @@ proof (rule tso_state_eqI)
   qed
 qed
 
+text \<open>
+  Если список непуст, то снятие головы и последующее добавление элемента
+  совпадает со снятием головы после добавления, а голова при добавлении
+  в хвост не меняется. Это FIFO-тождество для буфера. Дальше в
+  развитии модели лемма не используется; её смысл — сохранить порядок
+  головы и хвоста при перестановке записи и сброса.
+\<close>
+
 lemma tso_append_pop:
   assumes "bs \<noteq> []"
   shows "tl bs @ [e] = tl (bs @ [e]) \<and> hd (bs @ [e]) = hd bs"
   using assms by (cases bs) auto
+
+text \<open>
+  Операция процесса коммутирует с собственным сбросом, если оба шага
+  разрешены и независимы. Запись добавляется в хвост, поэтому порядок
+  «сначала запись, потом сброс головы» совпадает с обратным. Чтение
+  сохраняет значение по \<open>tso_read_own_flush\<close>. \<open>Lock\<close>, \<open>Cas\<close> и \<open>Fence\<close>
+  при разрешённом сбросе невозможны, потому что требуют пустого буфера.
+\<close>
 
 lemma tso_commute_own_flush:
   assumes ind: "tso_independent P s (AProc p) (AFlush p)"
@@ -1389,6 +1708,12 @@ proof -
   qed
 qed
 
+text \<open>
+  Два независимых сброса разных процессов коммутируют. Независимость
+  означает, что они пишут разные переменные, поэтому итоговая память и
+  буферы не зависят от порядка.
+\<close>
+
 lemma tso_commute_flushes:
   assumes pq: "p \<noteq> q"
     and ind: "tso_independent P s (AFlush p) (AFlush q)"
@@ -1484,6 +1809,16 @@ proof -
     qed
   qed
 qed
+
+section \<open>Ромбовидное свойство\<close>
+
+text \<open>
+  Ромбовидное свойство TSO. Если два различных актора независимы и оба
+  разрешены, то каждый может сделать шаг после другого, и оба порядка
+  приводят к одному состоянию. Теорема собирает сохранение разрешённости
+  и коммутативность всех пар видов акторов. На ней основана перестановка
+  соседних независимых шагов в трассах.
+\<close>
 
 theorem tso_diamond:
   assumes ind: "tso_independent P s A B"

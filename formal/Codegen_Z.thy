@@ -11,6 +11,15 @@ text \<open>
   descriptions. Equality dictionaries are omitted: Z equality is built in.
 \<close>
 
+text \<open>
+  Эта теория регистрирует цель генерации кода \<open>Z\<close>. Сериализатор обходит
+  промежуточное представление Code_Thingol и печатает спецификацию: типы
+  данных становятся свободными типами Z, записи — схемами, исполняемые
+  уравнения — аксиоматическими описаниями. Встроенные типы и операции HOL
+  не печатаются отдельно, потому что у Z уже есть числа, списки, равенство
+  и логические связки. Теория \<open>Opdr_Export_Z\<close> вызывает эту цель.
+\<close>
+
 ML \<open>
 structure Z_Serializer =
 struct
@@ -19,8 +28,13 @@ open Basic_Code_Thingol;
 open Code_Thingol;
 open Code_Symbol;
 
+(* Берёт короткое имя без квалификатора модуля. Нужно, чтобы в Z печатать
+   локальные имена вроде nat, а не полные пути Isabelle. *)
 fun base_name s = Long_Name.base_name s;
 
+(* Достаёт строковое имя символа Code_Thingol: константы, конструктора типа,
+   класса, отношения классов, экземпляра класса или модуля. Дальше сериализатор
+   работает уже со строками, а не с вариантами символа. *)
 fun sym_name (Constant c) = c
   | sym_name (Type_Constructor tyco) = tyco
   | sym_name (Type_Class class) = class
@@ -28,6 +42,9 @@ fun sym_name (Constant c) = c
   | sym_name (Class_Instance (tyco, class)) = tyco ^ "_" ^ class
   | sym_name (Module m) = m;
 
+(* Превращает имя Isabelle в идентификатор Z: отбрасывает квалификатор,
+   заменяет точку и штрих на подчёркивание. Пустое имя заменяется на x,
+   чтобы печать не дала безымянной переменной. *)
 fun z_ident s =
   let
     val raw = base_name s;
@@ -36,17 +53,27 @@ fun z_ident s =
     if cleaned = "" then "x" else cleaned
   end;
 
+(* Имя константы в Z совпадает с очищенным идентификатором. Отдельная функция
+   оставляет место для особой печати констант, если она понадобится. *)
 fun z_const_name c = z_ident c;
 
+(* Узнаёт конструктор типа натуральных чисел Nat.nat. Такие типы печатаются
+   как встроенное множество ℕ, а не как свободный тип. *)
 fun is_nat_tyco "Nat.nat" = true
   | is_nat_tyco _ = false;
 
+(* Узнаёт конструктор типа целых чисел Int.int. В Z он печатается как ℤ. *)
 fun is_int_tyco "Int.int" = true
   | is_int_tyco _ = false;
 
+(* Узнаёт внутренний тип двоичных цифр Num.num. Его не печатают: литералы
+   чисел восстанавливаются отдельно и выводятся уже как десятичные константы. *)
 fun is_num_tyco "Num.num" = true
   | is_num_tyco _ = false;
 
+(* Решает, что тип не нужно объявлять в Z: функции, булевы значения, единица,
+   пары, списки, option, а также nat, int и num уже есть в целевом языке
+   или кодируются особым образом. *)
 fun skip_tyco "fun" = true
   | skip_tyco "HOL.bool" = true
   | skip_tyco "Product_Type.unit" = true
@@ -55,6 +82,10 @@ fun skip_tyco "fun" = true
   | skip_tyco "Option.option" = true
   | skip_tyco tyco = is_nat_tyco tyco orelse is_int_tyco tyco orelse is_num_tyco tyco;
 
+(* Решает, что константу не нужно печатать как отдельную операцию Z.
+   Пропускаются словари равенства, комбинаторы case, арифметика, сравнения,
+   логические связки, обновление функции, операции списков и внутренности
+   числительных: сериализатор печатает их встроенным синтаксисом Z. *)
 fun skip_const c =
   let
     val b = base_name c;
@@ -74,12 +105,19 @@ fun skip_const c =
     (String.isPrefix "Int." c andalso not (String.isPrefix "Int.int" c))
   end;
 
+(* Главная функция печати: по имени модуля и программе Code_Thingol собирает
+   текст спецификации Z. Сначала обходит граф объявлений, затем печатает
+   свободные типы, схемы записей и аксиоматические описания операций. *)
 fun z_program module_name program =
   let
     val nodes = Graph.fold (fn (sym, (stmt, _)) => cons (sym, stmt)) program [];
 
+    (* Возвращает объявление символа в графе программы. Нужно, чтобы по имени
+       конструктора или типа достать его уравнение или список конструкторов. *)
     fun stmt_of sym = Graph.get_node program sym;
 
+    (* Для конструктора данных находит тип-владелец и типы аргументов.
+       Это нужно при печати применений конструктора и при разборе записей. *)
     fun constr_info sym =
       case stmt_of sym of
         Datatypecons tyco =>
@@ -89,6 +127,9 @@ fun z_program module_name program =
           in (tyco, tys) end
       | _ => error ("Z_Serializer: not a constructor: " ^ marker sym);
 
+    (* Печатает тип HOL в синтаксис Z: функция становится стрелкой, пара —
+       декартовым произведением, список — последовательностью seq, option —
+       свободным типом OPTION. Запись программы печатается как схема PROGRAM. *)
     fun print_ty (tyco `%% tys) =
           if tyco = "fun" then
             (case tys of
@@ -111,12 +152,17 @@ fun z_program module_name program =
           else print_tyco tyco ^ "[" ^ commas (map print_ty tys) ^ "]"
       | print_ty (ITyVar v) = z_ident v
 
+    (* Печатает тип в позиции аргумента: стрелку и произведение заключает
+       в скобки, чтобы приоритет операций Z не изменил смысл. *)
     and print_ty_atom ty =
           case ty of
             "fun" `%% _ => "(" ^ print_ty ty ^ ")"
           | "Product_Type.prod" `%% _ => "(" ^ print_ty ty ^ ")"
           | _ => print_ty ty
 
+    (* Печатает имя конструктора типа. Встроенные числа и булев тип получают
+       обозначения Z; состояния, программа, операции и акторы TSO получают
+       короткие имена схем и свободных типов, которые читает docs/z/opdr.zed. *)
     and print_tyco tyco =
       if is_nat_tyco tyco then "ℕ"
       else if is_int_tyco tyco then "ℤ"
@@ -130,6 +176,9 @@ fun z_program module_name program =
       else if tyco = "Opdr_Tso.tactor" then "TACTOR"
       else z_ident tyco;
 
+    (* Считает тип записью, если у него ровно один конструктор и имя этого
+       конструктора начинается с make_ или заканчивается на _ext. Такие типы
+       печатаются схемами Z, а не свободными типами. *)
     fun is_record_tyco tyco =
       case try stmt_of (Type_Constructor tyco) of
         SOME (Datatype (_, [((co, _), _)])) =>
@@ -137,16 +186,25 @@ fun z_program module_name program =
           in String.isPrefix "make_" b orelse String.isSuffix "_ext" b end
       | _ => false;
 
+    (* Восстанавливает поля записи по селекторам: ищет функции, которые
+       разбирают конструктор записи и возвращают одну из его переменных.
+       Если селектор не найден, поле получает запасное имя fieldN. *)
     fun selector_fields tyco =
       let
         val Datatype (_, [((co, _), argtys)]) = stmt_of (Type_Constructor tyco);
         val n = length argtys;
+        (* Ищет позицию переменной v среди аргументов образца конструктора.
+           Номер нужен, чтобы связать селектор с типом соответствующего поля. *)
         fun index_of_var v args =
           let
+            (* Линейный проход по аргументам образца: возвращает номер
+               переменной v либо ~1, если такой переменной нет. *)
             fun walk _ [] = ~1
               | walk i (IVar (SOME v') :: rest) = if v' = v then i else walk (i + 1) rest
               | walk i (_ :: rest) = walk (i + 1) rest;
           in walk 0 args end;
+        (* Если узел графа — селектор данной записи, возвращает номер поля,
+           имя селектора и тип поля. Иначе возвращает NONE. *)
         fun field_of_selector (Constant c, Fun (((_, ty), eqs), _)) =
               let
                 val (argtys_sel, _) = unfold_fun ty;
@@ -167,14 +225,18 @@ fun z_program module_name program =
               end
           | field_of_selector _ = NONE;
         val found = map_filter field_of_selector nodes;
+        (* Для номера i берёт найденный селектор либо запасное имя field. *)
         fun field_at i =
           case find_first (fn (j, _, _) => j = i) found of
             SOME (_, name, ty) => (name, ty)
           | NONE => ("field" ^ string_of_int (i + 1), nth argtys i);
       in map field_at (0 upto (n - 1)) end;
 
+    (* Печатает свободный тип Z: имя и список конструкторов, разделённых |.
+       Конструктор с аргументами получает их типы в угловых скобках. *)
     fun print_free_type (tyco, _, cos) =
       let
+        (* Печатает один конструктор свободного типа. *)
         fun print_co ((co, _), []) = z_const_name co
           | print_co ((co, _), tys) =
               z_const_name co ^ "⟨" ^ commas (map print_ty tys) ^ "⟩";
@@ -182,6 +244,9 @@ fun z_program module_name program =
         print_tyco tyco ^ " ::= " ^ space_implode " | " (map print_co cos)
       end;
 
+    (* Печатает схему Z для записи: имя схемы и строки поле : тип.
+       Поля more и field6, а также полиморфные хвосты расширяемых записей
+       отбрасываются, чтобы схема содержала только предметные поля. *)
     fun print_schema tyco =
       let
         val fields =
@@ -193,6 +258,9 @@ fun z_program module_name program =
         cat_lines (map (fn (name, ty) => "  " ^ name ^ " : " ^ print_ty ty) fields)
       end;
 
+    (* Распознаёт внутреннее двоичное числительное Num.num и возвращает его
+       целое значение. Нужно, чтобы литералы в уравнениях печатать десятичными
+       цифрами, а не цепочкой Bit0/Bit1. *)
     fun numeral_of_num t =
       case unfold_const_app t of
         SOME ({sym = Constant c, ...}, []) =>
@@ -206,6 +274,8 @@ fun z_program module_name program =
               else NONE)
       | _ => NONE;
 
+    (* Распознаёт целочисленный литерал: ноль, положительное или отрицательное
+       числительное. Если терм не литерал, возвращает NONE. *)
     fun numeral_of_int t =
       case unfold_const_app t of
         SOME ({sym = Constant c, ...}, []) =>
@@ -219,6 +289,8 @@ fun z_program module_name program =
               else NONE)
       | _ => NONE;
 
+    (* Распознаёт натуральный литерал как ноль или башню Suc. Нужно для той же
+       десятичной печати, что и у целых литералов. *)
     fun numeral_of_nat t =
       case unfold_const_app t of
         SOME ({sym = Constant c, ...}, []) =>
@@ -229,6 +301,8 @@ fun z_program module_name program =
           else NONE
       | _ => NONE;
 
+    (* Печатает терм: сначала пытается свернуть его в числовой литерал,
+       иначе передаёт печать общей функции print_term_raw. *)
     fun print_term t =
       case numeral_of_int t of
         SOME k => signed_string_of_int k
@@ -237,6 +311,9 @@ fun z_program module_name program =
             SOME k => string_of_int k
           | NONE => print_term_raw t)
 
+    (* Печатает терм без предварительной свёртки литералов: переменные,
+       константы, применения, лямбды, разбор случаев и let. Лямбда становится
+       конструкцией λ ... • ..., а let печатается отдельной функцией. *)
     and print_term_raw (IVar NONE) = "_"
       | print_term_raw (IVar (SOME v)) = z_ident v
       | print_term_raw (IConst const) = print_app (const, [])
@@ -250,6 +327,7 @@ fun z_program module_name program =
       | print_term_raw (t as _ `|=> _) =
           let
             val (binds, body) = unfold_abs t;
+            (* Печатает связывание лямбды: имя или подчёркивание и тип. *)
             fun print_bind (NONE, ty) = "_ : " ^ print_ty ty
               | print_bind (SOME v, ty) = z_ident v ^ " : " ^ print_ty ty;
           in
@@ -266,6 +344,9 @@ fun z_program module_name program =
                 "   " ^ (if i = 0 then "  " else "| ") ^ print_pat p ^ " ⇒ " ^ print_term b) clauses) ^
               ")")
 
+    (* Переименовывает свободные переменные терма по таблице mapping.
+       Нужно при печати let: имена образца получают префикс f_, чтобы не
+       столкнуться с полями схемы и другими связываниями. *)
     and rename_var mapping (IVar NONE) = IVar NONE
       | rename_var mapping (IVar (SOME v)) =
           IVar (SOME (case AList.lookup (op =) mapping v of SOME v' => v' | NONE => v))
@@ -281,6 +362,8 @@ fun z_program module_name program =
             primitive = rename_var mapping primitive
           }
 
+    (* Собирает имена переменных образца. Список нужен, чтобы построить
+       переименование перед печатью let. *)
     and pat_vars (IVar NONE) = []
       | pat_vars (IVar (SOME v)) = [v]
       | pat_vars t =
@@ -288,6 +371,8 @@ fun z_program module_name program =
             SOME (_, args) => maps pat_vars args
           | NONE => [])
 
+    (* Печатает цепочку let: каждое связывание становится (let pat == rhs • ...).
+       Переменные образца переименовываются, чтобы тело видело свежие имена. *)
     and print_lets [] body = print_term body
       | print_lets (((pat, _), rhs) :: rest) body =
           let
@@ -299,12 +384,16 @@ fun z_program module_name program =
             "(let " ^ print_pat pat' ^ " == " ^ print_term rhs ^ " • " ^ print_lets rest' body' ^ ")"
           end
 
+    (* Печатает терм как атом применения: составное выражение берёт в скобки. *)
     and print_term_atom t =
           case t of
             IVar _ => print_term t
           | IConst _ => print_term t
           | _ => "(" ^ print_term t ^ ")"
 
+    (* Печатает образец уравнения или ветви case. Ноль, пустой список, Cons,
+       пара, none, some и булевы константы получают синтаксис Z; прочие
+       конструкторы печатаются своим именем и аргументами. *)
     and print_pat (IVar NONE) = "_"
       | print_pat (IVar (SOME v)) = z_ident v
       | print_pat t =
@@ -330,11 +419,17 @@ fun z_program module_name program =
               end
           | NONE => error "Z_Serializer: unsupported pattern")
 
+    (* Печатает применение константы. Встроенные операции HOL переводятся
+       во встроенный синтаксис Z: арифметика, сравнения, равенство, длина
+       списка, связки, if, обновление функции, конкатенация и конструкторы
+       списков, option и пар. Остальные константы печатаются вызовом функции. *)
     and print_app ({sym, ...}, ts) =
       let
         val c = case sym of Constant name => name | _ => z_ident (sym_name sym);
         val b = base_name c;
+        (* Печатает i-й аргумент применения. *)
         fun arg i = print_term (nth ts i);
+        (* Печатает i-й аргумент как атом, чтобы сохранить скобки. *)
         fun atom i = print_term_atom (nth ts i);
       in
         if b = "True" then "true"
@@ -379,6 +474,9 @@ fun z_program module_name program =
         else z_const_name c ^ "(" ^ commas (map print_term ts) ^ ")"
       end;
 
+    (* Печатает исполняемую константу как аксиоматическое описание Z:
+       сигнатура и уравнения с кванторами по переменным образцов.
+       Константы из skip_const дают пустую строку и в спецификацию не входят. *)
     fun print_fun (Constant c, Fun (((vs, ty), eqs), _)) =
           if skip_const c then ""
           else
@@ -387,6 +485,8 @@ fun z_program module_name program =
               val sig_ty =
                 if null argtys then print_ty resty
                 else fold_rev (fn ty' => fn acc => print_ty_atom ty' ^ " → " ^ acc) argtys (print_ty resty);
+              (* Печатает одно уравнение: квантор по переменным образцов,
+                 левую часть с образцами и правую часть — тело уравнения. *)
               fun print_eq (pats, body) =
                 let
                   val vars =
@@ -410,19 +510,26 @@ fun z_program module_name program =
             end
       | print_fun _ = "";
 
+    (* Собирает пользовательские типы данных программы, пропуская встроенные
+       типы и пустые объявления. Дальше список делится на свободные типы и схемы. *)
     val datatypes =
       map_filter (fn (Type_Constructor tyco, Datatype (vs, cos)) =>
             if skip_tyco tyco orelse null cos then NONE else SOME (tyco, vs, cos)
           | _ => NONE) nodes;
 
+    (* Печатает свободные типы: все собранные типы данных, которые не являются
+       записями. Записи уходят в схемы. *)
     val free_types =
       map_filter (fn (tyco, vs, cos) =>
         if is_record_tyco tyco then NONE else SOME (print_free_type (tyco, vs, cos))) datatypes;
 
+    (* Печатает схемы Z для типов, распознанных как записи. *)
     val schemas =
       map_filter (fn (tyco, _, _) =>
         if is_record_tyco tyco then SOME (print_schema tyco) else NONE) datatypes;
 
+    (* Печатает аксиоматические описания всех функций программы, кроме
+       пропущенных встроенных констант. *)
     val funs =
       map_filter (fn (sym, stmt) =>
         case stmt of
@@ -431,6 +538,8 @@ fun z_program module_name program =
             in if text = "" then NONE else SOME text end
         | _ => NONE) nodes;
 
+    (* Заголовок файла Z: пометка генератора, соглашение о печати чисел и
+       объявление свободного типа OPTION, которого нет среди типов программы. *)
     val header =
       cat_lines [
         "(* Generated by Isabelle/HOL Codegen_Z. Module: " ^ module_name ^ ". *)",
@@ -446,6 +555,9 @@ fun z_program module_name program =
     "(* Operations *)\n\n" ^ space_implode "\n\n" funs ^ "\n"
   end;
 
+(* Точка входа цели кода: принимает программу Code_Thingol и возвращает
+   один файл zed с текстом, который собрала z_program. Остальные аргументы
+   сериализатора Isabelle здесь не используются. *)
 fun serialize (_ : Proof.context)
     ({module_name, ...} : {
       reserved_syms: string list,
@@ -462,6 +574,9 @@ fun serialize (_ : Proof.context)
     (Code_Target.Singleton ("zed", Pretty.str text), fn _ => NONE)
   end;
 
+(* Литералы цели Z: строки в кавычках, числа десятичной записью, пустой
+   список как ⟨⟩. Поле infix_cons задаёт внутреннее имя конструктора Cons
+   для печати списков генератором Isabelle. *)
 val literals = Code_Printer.Literals {
   literal_string = fn s => "\"" ^ s ^ "\"",
   literal_numeral = signed_string_of_int,
@@ -472,6 +587,12 @@ val literals = Code_Printer.Literals {
 end;
 \<close>
 
+text \<open>
+  Команда \<open>setup\<close> регистрирует язык \<open>Z\<close> в генераторе кода Isabelle.
+  Сериализатор — \<open>Z_Serializer.serialize\<close>, литералы берутся из той же
+  структуры. Проверка цели требует непустой файл \<open>opdr.zed\<close>. Повторная
+  регистрация той же цели не считается ошибкой.
+\<close>
 setup \<open>
   let
     val language = {

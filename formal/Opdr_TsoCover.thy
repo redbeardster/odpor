@@ -10,6 +10,30 @@ text \<open>
   linearization is explored whenever its length fits in the fuel.
 \<close>
 
+text \<open>
+  Файл доказывает, что поиск со sleep-множествами покрывает классы
+  Мазуркевича программ TSO, включая программы с переходами. Сначала
+  собираются вспомогательные факты об акторах, максимальных прогонах и
+  конечности. Затем вводится лексикографический порядок обхода в
+  глубину и выбирается первый максимальный представитель класса.
+  Далее sleep-множество описывается вдоль пути поиска, а найденные
+  трассы отождествляются с путями поиска. Ключевой шаг показывает, что
+  первый представитель остаётся бодрствующим на каждом шаге: если бы
+  очередной актор спал, его можно было бы переставить раньше и получить
+  лексикографически меньшую эквивалентную трассу. Поэтому первый
+  представитель является путём поиска и находится обходом, если его
+  длина укладывается в топливо.
+\<close>
+
+section \<open>Вспомогательные факты об акторах и прогонах\<close>
+
+text \<open>
+  Если актор разрешён, номер его процесса меньше числа процессов
+  программы. Для процессного актора это следует из существования
+  следующей операции, для актора сброса — из условия разрешённости
+  сброса. Лемма ограничивает акторы, которые поиск может встретить.
+\<close>
+
 lemma tso_enabled_imp_pid_bound:
   assumes "tso_enabled P actor s"
   shows "tso_actor_pid actor < n_procs P"
@@ -22,6 +46,12 @@ next
   case (AFlush p)
   then show ?thesis using assms by (auto simp: flush_enabled_iff)
 qed
+
+text \<open>
+  Актор допустимого ранга имеет номер процесса меньше числа
+  процессов. Первые ранги соответствуют процессам, остальные —
+  сбросам тех же процессов.
+\<close>
 
 lemma tso_actor_of_rank_pid:
   assumes "k < tso_n_actors P"
@@ -36,6 +66,12 @@ next
   then show ?thesis using False by (simp add: tso_actor_of_rank_def)
 qed
 
+text \<open>
+  На акторах с допустимыми номерами процессов ранг инъективен:
+  совпадение рангов влечёт совпадение акторов. Лемма нужна, чтобы
+  отличать акторы по позиции в порядке обхода.
+\<close>
+
 lemma tso_rank_inj:
   assumes "tso_actor_pid A < n_procs P"
     and "tso_actor_pid B < n_procs P"
@@ -44,9 +80,22 @@ lemma tso_rank_inj:
   using assms
   by (cases A; cases B) (auto simp: tso_n_actors_def)
 
+text \<open>
+  Актор входит в порядок обхода тогда и только тогда, когда номер
+  его процесса меньше числа процессов. Лемма характеризует множество
+  акторов, которые поиск рассматривает.
+\<close>
+
 lemma tso_actor_order_set:
   "actor \<in> set (tso_actor_order P) \<longleftrightarrow> tso_actor_pid actor < n_procs P"
   by (cases actor) (auto simp: tso_actor_order_def)
+
+text \<open>
+  Если последовательность \<open>actor # w\<close> является максимальным
+  прогоном, то актор разрешён, а хвост является максимальным прогоном
+  из состояния после шага. Лемма раскладывает максимальное исполнение
+  на первый шаг и продолжение.
+\<close>
 
 lemma tso_maximal_run_step:
   assumes "tso_maximal_run P s (actor # w)"
@@ -60,6 +109,12 @@ proof -
   have s1_eq: "s1 = tso_exec P actor s" by (rule tso_step_exec_eq[OF step])
   show ?thesis using en rest fin s1_eq by (auto simp: tso_maximal_run_def)
 qed
+
+text \<open>
+  В терминальном состоянии максимальным прогоном является только
+  пустая последовательность. Непустой прогон требовал бы разрешённого
+  актора, что противоречит терминальности.
+\<close>
 
 lemma tso_terminal_maximal_nil:
   assumes "tso_terminal P s"
@@ -84,6 +139,12 @@ next
   assume "w = []"
   then show "tso_maximal_run P s w" using assms by (simp add: tso_maximal_run_def)
 qed
+
+text \<open>
+  Множество списков акторов ограниченной длины, у которых номера
+  процессов меньше \<open>k\<close>, конечно. Конечность нужна, чтобы выбирать
+  минимальный представитель класса эквивалентности.
+\<close>
 
 lemma tso_finite_bounded_actor_lists:
   "finite {w :: tactor list. length w \<le> n \<and> (\<forall>actor \<in> set w. tso_actor_pid actor < k)}"
@@ -114,6 +175,15 @@ proof -
   qed
 qed
 
+text \<open>
+  В программе без переходов множество максимальных прогонов из
+  состояния с корректными счётчиками конечно: длина ограничена мерой,
+  а акторы имеют допустимые номера процессов. Для покрытия с
+  произвольными переходами эта лемма не используется напрямую:
+  покрытие опирается на конечность класса эквивалентных максимальных
+  прогонов. Здесь конечность показана для программ без переходов.
+\<close>
+
 lemma tso_jump_free_maximal_finite:
   assumes jf: "jump_free P"
     and pc: "\<forall>q < n_procs P. tpc_of s q \<le> length (code P q)"
@@ -136,10 +206,25 @@ proof (rule finite_subset[OF _ tso_finite_bounded_actor_lists
   qed
 qed
 
+section \<open>Лексикографический порядок обхода\<close>
+
+text \<open>
+  Порядок обхода в глубину: последовательность \<open>u\<close> идёт раньше
+  \<open>v\<close>, если у них общий префикс, а на первой различающейся позиции
+  актор из \<open>u\<close> имеет меньший ранг. Порядок задаёт, какой
+  представитель класса поиск встретит первым.
+\<close>
+
 definition tso_dfs_before :: "program \<Rightarrow> tactor list \<Rightarrow> tactor list \<Rightarrow> bool" where
   "tso_dfs_before P u v \<longleftrightarrow>
      (\<exists>xs a b ys zs. u = xs @ a # ys \<and> v = xs @ b # zs \<and>
         tso_actor_rank P a < tso_actor_rank P b)"
+
+text \<open>
+  Порядок \<open>tso_dfs_before\<close> иррефлексивен: последовательность не
+  может идти раньше самой себя. На первой различающейся позиции ранги
+  совпали бы.
+\<close>
 
 lemma tso_dfs_before_irrefl:
   "\<not> tso_dfs_before P w w"
@@ -152,6 +237,12 @@ proof
     by (metis append_eq_append_conv_if list.inject)
   then show False using \<open>tso_actor_rank P a < tso_actor_rank P b\<close> by simp
 qed
+
+text \<open>
+  Порядок \<open>tso_dfs_before\<close> транзитивен. Разбор сравнивает длины
+  общих префиксов двух соседних сравнений. Транзитивность нужна,
+  чтобы минимум в конечном множестве был определён корректно.
+\<close>
 
 lemma tso_dfs_before_trans:
   assumes uv: "tso_dfs_before P u v" and vw: "tso_dfs_before P v w"
@@ -191,6 +282,12 @@ proof -
     then show ?thesis using w cd unfolding tso_dfs_before_def by blast
   qed
 qed
+
+text \<open>
+  В непустом конечном множестве последовательностей существует
+  элемент, раньше которого нет другого элемента множества. Это
+  минимальный представитель относительно порядка обхода.
+\<close>
 
 lemma tso_dfs_minimal_exists:
   assumes fin: "finite A"
@@ -245,10 +342,24 @@ next
   qed
 qed
 
+text \<open>
+  Последовательность первая в своём классе, если она является
+  максимальным прогоном и никакой эквивалентный максимальный прогон
+  не идёт раньше неё в порядке обхода. Именно этот представитель
+  поиск со sleep-множествами должен найти.
+\<close>
+
 definition tso_dfs_first :: "program \<Rightarrow> tso_state \<Rightarrow> tactor list \<Rightarrow> bool" where
   "tso_dfs_first P s w \<longleftrightarrow>
      tso_maximal_run P s w \<and>
      (\<forall>w'. tso_maximal_run P s w' \<and> tso_trace_equiv P s w w' \<longrightarrow> \<not> tso_dfs_before P w' w)"
+
+text \<open>
+  Эквивалентность трасс сохраняет максимальность: если одна
+  последовательность максимальна и эквивалентна другой, вторая тоже
+  максимальна. Эквивалентные трассы приводят в одно и то же конечное
+  состояние.
+\<close>
 
 lemma tso_trace_equiv_maximal:
   assumes max: "tso_maximal_run P s u" and eqv: "tso_trace_equiv P s u v"
@@ -259,6 +370,13 @@ proof -
   have "tso_run P s v = Some sf" by (rule tso_trace_equiv_same_outcome[OF eqv run])
   then show ?thesis using fin by (simp add: tso_maximal_run_def)
 qed
+
+text \<open>
+  Класс максимальных прогонов, эквивалентных данному максимальному
+  прогону, конечен: все представители имеют ту же длину и допустимые
+  номера процессов. Конечность позволяет выбрать первый
+  представитель.
+\<close>
 
 lemma tso_maximal_equiv_finite:
   assumes max: "tso_maximal_run P s w"
@@ -280,6 +398,12 @@ proof (rule finite_subset[OF _ tso_finite_bounded_actor_lists
       by simp
   qed
 qed
+
+text \<open>
+  Для любого максимального прогона существует эквивалентный первый
+  представитель класса. Доказательство берёт минимальный элемент
+  конечного класса эквивалентности.
+\<close>
 
 lemma tso_dfs_first_exists:
   assumes max: "tso_maximal_run P s w"
@@ -312,17 +436,41 @@ proof -
   qed
 qed
 
+section \<open>Sleep-множество вдоль пути поиска\<close>
+
+text \<open>
+  Sleep-множество перед рассмотрением акторов ранга \<open>k\<close> и выше:
+  исходное \<open>Sleep\<close> вместе со всеми разрешёнными бодрствующими
+  акторами меньшего ранга. Так поиск накапливает sleep-множество,
+  проходя порядок акторов.
+\<close>
+
 definition tso_sleep_before ::
   "program \<Rightarrow> tso_state \<Rightarrow> tactor set \<Rightarrow> nat \<Rightarrow> tactor set"
 where
   "tso_sleep_before P s Sleep k =
      Sleep \<union> {actor. tso_actor_rank P actor < k \<and> tso_enabled P actor s \<and> actor \<notin> Sleep}"
 
+text \<open>
+  Sleep-множество ребёнка после выбора актора: сначала к
+  родительскому множеству добавляются разрешённые бодрствующие акторы
+  меньшего ранга, затем применяется обновление sleep-множества после
+  шага выбранного актора. Это множество передаётся рекурсивному
+  поиску.
+\<close>
+
 definition tso_sleep_after_choice ::
   "program \<Rightarrow> tso_state \<Rightarrow> tactor set \<Rightarrow> tactor \<Rightarrow> tactor set"
 where
   "tso_sleep_after_choice P s Sleep actor =
      tso_sleep_update P s actor (tso_sleep_before P s Sleep (tso_actor_rank P actor))"
+
+text \<open>
+  Sleep-множество после прохождения последовательности: на каждом
+  шаге состояние сдвигается исполнением актора, а множество
+  заменяется на \<open>tso_sleep_after_choice\<close>. Функция вычисляет
+  sleep-множество в конце префикса пути поиска.
+\<close>
 
 fun tso_dfs_sleep_along ::
   "program \<Rightarrow> tso_state \<Rightarrow> tactor set \<Rightarrow> tactor list \<Rightarrow> tactor set"
@@ -332,6 +480,14 @@ where
      tso_dfs_sleep_along P (tso_exec P actor s)
        (tso_sleep_after_choice P s Sleep actor) actors"
 
+text \<open>
+  Путь поиска: пустая последовательность допустима в терминальном
+  состоянии; непустая начинается с разрешённого бодрствующего актора
+  допустимого ранга, а хвост является путём из следующего состояния с
+  sleep-множеством после выбора. Индуктивное определение описывает
+  трассы, которые поиск со sleep-множествами может вернуть.
+\<close>
+
 inductive tso_dfs_path :: "program \<Rightarrow> tso_state \<Rightarrow> tactor set \<Rightarrow> tactor list \<Rightarrow> bool" where
   nil: "tso_terminal P s \<Longrightarrow> tso_dfs_path P s Sleep []"
 | cons: "\<lbrakk> tso_enabled P actor s; actor \<notin> Sleep;
@@ -340,6 +496,12 @@ inductive tso_dfs_path :: "program \<Rightarrow> tso_state \<Rightarrow> tactor 
              (tso_sleep_after_choice P s Sleep actor) v \<rbrakk>
          \<Longrightarrow> tso_dfs_path P s Sleep (actor # v)"
 
+text \<open>
+  Префикс пути поиска: те же шаги, что у \<open>tso_dfs_path\<close>, но без
+  требования терминальности в конце. Префиксы нужны, чтобы говорить о
+  промежуточных sleep-множествах вдоль ещё не завершённого пути.
+\<close>
+
 inductive tso_dfs_prefix :: "program \<Rightarrow> tso_state \<Rightarrow> tactor set \<Rightarrow> tactor list \<Rightarrow> bool" where
   nil: "tso_dfs_prefix P s Sleep []"
 | cons: "\<lbrakk> tso_enabled P actor s; actor \<notin> Sleep;
@@ -347,6 +509,11 @@ inductive tso_dfs_prefix :: "program \<Rightarrow> tso_state \<Rightarrow> tacto
            tso_dfs_prefix P (tso_exec P actor s)
              (tso_sleep_after_choice P s Sleep actor) v \<rbrakk>
          \<Longrightarrow> tso_dfs_prefix P s Sleep (actor # v)"
+
+text \<open>
+  Каждый путь поиска является префиксом пути поиска. Лемма позволяет
+  переносить свойства префиксов на полные пути.
+\<close>
 
 lemma tso_dfs_path_prefix:
   assumes "tso_dfs_path P s Sleep w"
@@ -359,6 +526,11 @@ next
   case (cons P actor s Sleep v)
   then show ?case by (auto intro: tso_dfs_prefix.cons)
 qed
+
+text \<open>
+  Префикс пути поиска исполним из исходного состояния. Каждый шаг
+  префикса разрешён, поэтому прогон определён.
+\<close>
 
 lemma tso_dfs_prefix_run:
   assumes "tso_dfs_prefix P s Sleep w"
@@ -375,6 +547,12 @@ next
   then show ?case using cons.hyps by simp
 qed
 
+text \<open>
+  Актор ранга \<open>k\<close> принадлежит \<open>tso_sleep_before\<close> для границы \<open>k\<close>
+  тогда и только тогда, когда он уже был в исходном \<open>Sleep\<close>. Сам
+  актор ещё не добавлен, потому что его ранг не меньше границы.
+\<close>
+
 lemma tso_sleep_before_self:
   assumes "k < tso_n_actors P"
   shows "tso_actor_of_rank P k \<in> tso_sleep_before P s Sleep k \<longleftrightarrow>
@@ -384,6 +562,12 @@ proof -
     by (rule tso_actor_rank_of_rank[OF assms])
   then show ?thesis by (auto simp: tso_sleep_before_def)
 qed
+
+text \<open>
+  Переход границы с \<open>k\<close> на \<open>Suc k\<close> добавляет актор ранга \<open>k\<close>, если
+  он разрешён и ещё не спал; иначе множество не меняется. Лемма
+  описывает один шаг накопления sleep-множества.
+\<close>
 
 lemma tso_sleep_before_Suc:
   assumes k: "k < tso_n_actors P"
@@ -481,14 +665,29 @@ proof -
   qed
 qed
 
+text \<open>
+  При нулевой границе \<open>tso_sleep_before\<close> совпадает с исходным
+  \<open>Sleep\<close>: акторов меньшего ранга нет.
+\<close>
+
 lemma tso_sleep_before_zero:
   "tso_sleep_before P s Sleep 0 = Sleep"
   by (auto simp: tso_sleep_before_def)
+
+text \<open>
+  Ранг элемента порядка акторов с индексом \<open>i\<close> равен \<open>i\<close>. Лемма
+  связывает позицию в списке обхода с рангом.
+\<close>
 
 lemma tso_actor_order_rank:
   assumes "i < tso_n_actors P"
   shows "tso_actor_rank P (tso_actor_order P ! i) = i"
   using tso_actor_order_nth[OF assms] tso_actor_rank_of_rank[OF assms] by simp
+
+text \<open>
+  Каждый актор хвоста порядка с позиции \<open>k\<close> имеет ранг не меньше
+  \<open>k\<close>. Лемма нужна, чтобы рассуждать о голове найденной трассы.
+\<close>
 
 lemma tso_actors_from_rank_ge:
   assumes mem: "actor \<in> set (tso_actors_from P k)"
@@ -510,6 +709,13 @@ proof -
     using tso_actor_order_rank[OF ki] by simp
   then show ?thesis by simp
 qed
+
+text \<open>
+  Sleep-множество вдоль составной последовательности равно
+  sleep-множеству вдоль хвоста, начатому из состояния и множества
+  после префикса. Лемма раскладывает \<open>tso_dfs_sleep_along\<close> по
+  конкатенации.
+\<close>
 
 lemma tso_dfs_sleep_along_append:
   assumes "tso_run P s u = Some s'"
@@ -538,6 +744,13 @@ next
   finally show ?case by simp
 qed
 
+text \<open>
+  Если \<open>u\<close> — префикс пути, после его исполнения актор разрешён, не
+  спит в накопленном sleep-множестве и имеет допустимый ранг, то
+  \<open>u\<close> с этим актором тоже префикс пути. Лемма удлиняет путь поиска
+  на один шаг.
+\<close>
+
 lemma tso_dfs_prefix_snoc:
   assumes pref: "tso_dfs_prefix P s Sleep u"
     and runu: "tso_run P s u = Some s'"
@@ -564,6 +777,14 @@ next
     by (rule cons.hyps(5)[OF run_tail cons.prems(2) awake_tail cons.prems(4)])
   then show ?case using cons.hyps by (auto intro: tso_dfs_prefix.cons)
 qed
+
+section \<open>Связь обхода списка с путями поиска\<close>
+
+text \<open>
+  Любая трасса, возвращённая \<open>tso_sleep_from\<close>, непуста: обход
+  списка либо пропускает акторов и доходит до пустого списка, либо
+  добавляет выбранного актора в начало.
+\<close>
 
 lemma tso_sleep_from_nonempty:
   assumes "w \<in> tso_sleep_from fuel P s Sleep actors"
@@ -601,6 +822,12 @@ next
     qed
   qed
 qed
+
+text \<open>
+  Голова трассы из \<open>tso_sleep_from\<close> принадлежит списку акторов, по
+  которому шёл обход. Поиск не начинает трассу актором вне текущего
+  списка.
+\<close>
 
 lemma tso_sleep_from_hd_actor:
   assumes "w \<in> tso_sleep_from fuel P s Sleep actors"
@@ -640,6 +867,14 @@ next
     qed
   qed
 qed
+
+text \<open>
+  Обход хвоста порядка с позиции \<open>k\<close> при sleep-множестве
+  \<open>tso_sleep_before\<close> для границы \<open>k\<close> содержится в полном обходе
+  порядка с исходным \<open>Sleep\<close>. Пропущенный префикс как раз добавляет
+  в sleep-множество тех акторов, которых учитывает
+  \<open>tso_sleep_before\<close>.
+\<close>
 
 lemma tso_sleep_from_tail_subset:
   assumes "k \<le> tso_n_actors P"
@@ -723,6 +958,13 @@ next
     then show ?thesis using ih by blast
   qed
 qed
+
+text \<open>
+  Индуктивная форма следующего утверждения: если трасса найдена
+  полным обходом и ранг её головы не меньше \<open>k\<close>, то она найдена
+  обходом хвоста с позиции \<open>k\<close> при sleep-множестве
+  \<open>tso_sleep_before\<close>. Индукция идёт по \<open>k\<close>.
+\<close>
 
 lemma tso_sleep_from_head_ge_nat:
   shows "\<forall>w. k \<le> tso_n_actors P \<longrightarrow>
@@ -832,12 +1074,26 @@ next
   qed
 qed
 
+text \<open>
+  Если трасса найдена полным обходом порядка и ранг её головы не
+  меньше \<open>k\<close>, то она найдена обходом хвоста с позиции \<open>k\<close> при
+  соответствующем накопленном sleep-множестве. Лемма позволяет
+  начинать разбор обхода с ранга головы.
+\<close>
+
 lemma tso_sleep_from_head_ge:
   assumes k_le: "k \<le> tso_n_actors P"
     and mem: "w \<in> tso_sleep_from fuel P s Sleep (tso_actor_order P)"
     and head: "k \<le> tso_actor_rank P (hd w)"
   shows "w \<in> tso_sleep_from fuel P s (tso_sleep_before P s Sleep k) (tso_actors_from P k)"
   using tso_sleep_from_head_ge_nat[where k = k] k_le mem head by blast
+
+text \<open>
+  Индукция по оставшейся длине хвоста порядка: если рекурсивный
+  поиск возвращает только пути, то трасса обхода хвоста с позиции
+  \<open>k\<close> при множестве \<open>tso_sleep_before\<close> является путём поиска.
+  Параметр \<open>d\<close> равен числу ещё не рассмотренных акторов.
+\<close>
 
 lemma tso_sleep_from_tail_path_nat:
   assumes ih: "\<And>s Sleep w. w \<in> tso_sleep_explore fuel P s Sleep \<Longrightarrow> tso_dfs_path P s Sleep w"
@@ -965,6 +1221,12 @@ next
   qed
 qed
 
+text \<open>
+  Если рекурсивный поиск возвращает пути, то трасса обхода хвоста с
+  позиции \<open>k\<close> является путём поиска из исходного sleep-множества.
+  Лемма снимает параметр индукции \<open>d\<close>.
+\<close>
+
 lemma tso_sleep_from_tail_path:
   assumes ih: "\<And>s Sleep w. w \<in> tso_sleep_explore fuel P s Sleep \<Longrightarrow> tso_dfs_path P s Sleep w"
     and k_le: "k \<le> tso_n_actors P"
@@ -977,6 +1239,12 @@ proof -
     by (rule tso_sleep_from_tail_path_nat[OF ih, where d = "tso_n_actors P - k"])
   show ?thesis using nat k_le mem by simp
 qed
+
+text \<open>
+  Каждая трасса поиска \<open>tso_sleep_explore\<close> является путём поиска.
+  В терминальном состоянии путь пуст; иначе применяется разбор обхода
+  полного порядка акторов.
+\<close>
 
 lemma tso_sleep_explore_dfs_path:
   "w \<in> tso_sleep_explore fuel P s Sleep \<Longrightarrow> tso_dfs_path P s Sleep w"
@@ -1009,6 +1277,13 @@ next
     qed
   qed
 qed
+
+text \<open>
+  Непустой путь поиска, длина которого укладывается в топливо и ранг
+  головы не меньше \<open>k\<close>, принадлежит обходу хвоста порядка с позиции
+  \<open>k\<close> при множестве \<open>tso_sleep_before\<close>. Это обратное включение:
+  путь поиска действительно находится обходом списка.
+\<close>
 
 lemma tso_dfs_path_in_from:
   assumes path: "tso_dfs_path P s Sleep w"
@@ -1105,6 +1380,13 @@ next
     by (rule tso_sleep_from_head_ge[OF k_le from0])
 qed
 
+text \<open>
+  Если последовательность является путём поиска и её длина не
+  превосходит топлива, она принадлежит результату
+  \<open>tso_sleep_explore\<close>. Пустой путь соответствует терминальному
+  состоянию; непустой поднимается через обход полного порядка.
+\<close>
+
 lemma tso_dfs_path_explore:
   assumes path: "tso_dfs_path P s Sleep w" and fuel: "length w \<le> fuel"
   shows "w \<in> tso_sleep_explore fuel P s Sleep"
@@ -1128,22 +1410,54 @@ next
     using fuel_eq \<open>\<not> tso_terminal P s\<close> by (simp add: tso_actors_from_zero)
 qed
 
+text \<open>
+  Если ранг \<open>a\<close> меньше ранга \<open>b\<close>, то последовательность с общим
+  префиксом и головой \<open>a\<close> идёт раньше последовательности с головой
+  \<open>b\<close>. Лемма даёт конкретный способ сравнить две трассы.
+\<close>
+
 lemma tso_dfs_before_append_same:
   assumes "tso_actor_rank P a < tso_actor_rank P b"
   shows "tso_dfs_before P (xs @ a # ys) (xs @ b # zs)"
   using assms by (auto simp: tso_dfs_before_def)
 
+section \<open>Инвариант разрешённости sleep-множества\<close>
+
+text \<open>
+  Инвариант: каждый актор sleep-множества разрешён в текущем
+  состоянии. Инвариант нужен, чтобы спящий актор можно было
+  переставить с независимыми шагами пути.
+\<close>
+
 definition tso_sleep_enabled :: "program \<Rightarrow> tso_state \<Rightarrow> tactor set \<Rightarrow> bool" where
   "tso_sleep_enabled P s Sleep \<longleftrightarrow> (\<forall>actor \<in> Sleep. tso_enabled P actor s)"
+
+text \<open>
+  Пустое sleep-множество удовлетворяет инварианту разрешённости.
+  Поиск покрытия начинается с пустого множества.
+\<close>
 
 lemma tso_sleep_enabled_empty:
   "tso_sleep_enabled P s {}"
   by (simp add: tso_sleep_enabled_def)
 
+text \<open>
+  Если исходное sleep-множество удовлетворяет инварианту, то
+  \<open>tso_sleep_before\<close> тоже ему удовлетворяет: добавленные акторы
+  разрешены по построению.
+\<close>
+
 lemma tso_sleep_before_enabled:
   assumes inv: "tso_sleep_enabled P s Sleep"
   shows "tso_sleep_enabled P s (tso_sleep_before P s Sleep k)"
   using inv by (auto simp: tso_sleep_enabled_def tso_sleep_before_def)
+
+text \<open>
+  Если инвариант выполнен до выбора разрешённого актора, то после
+  шага этого актора инвариант выполнен для sleep-множества ребёнка.
+  Обновление оставляет только тех спящих акторов, которые остаются
+  разрешёнными после независимого шага.
+\<close>
 
 lemma tso_sleep_after_enabled:
   assumes inv: "tso_sleep_enabled P s Sleep"
@@ -1182,6 +1496,12 @@ proof (unfold tso_sleep_enabled_def, intro ballI)
     by (rule tso_sleep_enabled_after[OF qup en enq ne])
 qed
 
+text \<open>
+  Инвариант разрешённости сохраняется вдоль префикса пути поиска:
+  в состоянии после исполнения префикса каждый актор накопленного
+  sleep-множества разрешён.
+\<close>
+
 lemma tso_dfs_prefix_sleep_enabled:
   assumes pref: "tso_dfs_prefix P s Sleep u"
     and inv: "tso_sleep_enabled P s Sleep"
@@ -1208,12 +1528,26 @@ next
   then show ?case by simp
 qed
 
+section \<open>Независимые отрезки и происхождение сна\<close>
+
+text \<open>
+  Отрезок, независимый от актора: пустой отрезок независим; иначе
+  голова отлична от актора, оба разрешены, шаги независимы, а хвост
+  независим из следующего состояния. Такой отрезок можно переставить
+  с шагом данного актора.
+\<close>
+
 inductive tso_indep_seg :: "program \<Rightarrow> tso_state \<Rightarrow> tactor \<Rightarrow> tactor list \<Rightarrow> bool" where
   nil: "tso_indep_seg P s actor []"
 | cons: "\<lbrakk> q \<noteq> actor; tso_enabled P q s; tso_enabled P actor s;
            tso_independent P s q actor;
            tso_indep_seg P (tso_exec P q s) actor u \<rbrakk>
          \<Longrightarrow> tso_indep_seg P s actor (q # u)"
+
+text \<open>
+  Независимый отрезок исполним: каждый его шаг разрешён по
+  определению.
+\<close>
 
 lemma tso_indep_seg_run:
   assumes "tso_indep_seg P s actor u"
@@ -1228,6 +1562,12 @@ next
     by (rule tso_enabled_step_exec[OF cons.hyps(2)])
   then show ?case using cons.hyps by simp
 qed
+
+text \<open>
+  Если актор разрешён до независимого отрезка и отрезок исполним,
+  актор остаётся разрешённым после отрезка. Независимые шаги не
+  запрещают данный актор.
+\<close>
 
 lemma tso_indep_seg_preserve:
   assumes seg: "tso_indep_seg P s actor u"
@@ -1249,6 +1589,14 @@ next
     by (rule tso_enabled_after[OF ind step cons.prems(2)])
   show ?case by (rule cons.hyps(6)[OF run_tail en_after])
 qed
+
+text \<open>
+  Если отрезок независим от актора, актор разрешён, отрезок
+  исполним и после него исполним хвост, начинающийся с этого актора,
+  то последовательность «отрезок, актор, хвост» эквивалентна
+  последовательности «актор, отрезок, хвост». Доказательство
+  последовательно переставляет актор через каждый шаг отрезка.
+\<close>
 
 lemma tso_indep_seg_commute:
   assumes seg: "tso_indep_seg P s actor u"
@@ -1313,6 +1661,14 @@ proof -
   qed
   show ?thesis using gen seg en run_u run_tail by blast
 qed
+
+text \<open>
+  Если актор спит в конце префикса пути и разрешён в конечном
+  состоянии, то либо он спал уже в начале и весь префикс независим от
+  него, либо на префиксе есть более поздний по рангу актор, после
+  которого оставшийся хвост независим от данного актора. Лемма
+  объясняет, откуда актор попал в sleep-множество.
+\<close>
 
 lemma tso_dfs_prefix_sleep_origin:
   assumes path: "tso_dfs_prefix P s Sleep u"
@@ -1432,16 +1788,38 @@ next
   qed
 qed
 
+text \<open>
+  Путь поиска исполним. Утверждение следует из исполнимости
+  префикса.
+\<close>
+
 lemma tso_dfs_path_run:
   assumes "tso_dfs_path P s Sleep w"
   shows "tso_run P s w \<noteq> None"
   by (rule tso_dfs_prefix_run[OF tso_dfs_path_prefix[OF assms]])
+
+text \<open>
+  Если составная последовательность максимальна и префикс исполним,
+  хвост максимален из состояния после префикса. Лемма переносит
+  максимальность на суффикс.
+\<close>
 
 lemma tso_maximal_run_append_left:
   assumes "tso_maximal_run P s (u @ v)"
     and "tso_run P s u = Some s'"
   shows "tso_maximal_run P s' v"
   using assms by (auto simp: tso_maximal_run_def tso_run_append)
+
+section \<open>Первый представитель остаётся бодрствующим\<close>
+
+text \<open>
+  Если \<open>u @ actor # rest\<close> — первый представитель класса и \<open>u\<close> —
+  префикс пути из пустого sleep-множества, то \<open>actor\<close> не спит после
+  \<open>u\<close>. Иначе происхождение сна даёт более раннего независимого
+  актора, перестановка которого даёт эквивалентную
+  лексикографически меньшую максимальную трассу, что противоречит
+  выбору первого представителя.
+\<close>
 
 lemma tso_dfs_first_awake:
   assumes first: "tso_dfs_first P s0 (u @ actor # rest)"
@@ -1542,6 +1920,14 @@ proof
   then show False using smaller by simp
 qed
 
+text \<open>
+  Если \<open>w\<close> — первый представитель и \<open>w = u @ v\<close>, где \<open>u\<close> —
+  префикс пути из пустого sleep-множества, то хвост \<open>v\<close> является
+  путём поиска из состояния после \<open>u\<close> с накопленным
+  sleep-множеством. На каждом шаге очередной актор бодрствует по
+  предыдущей лемме, поэтому путь можно продолжить.
+\<close>
+
 lemma tso_dfs_first_suffix_path:
   assumes first: "tso_dfs_first P s w"
     and decomp: "w = u @ v"
@@ -1601,6 +1987,12 @@ next
   qed
 qed
 
+text \<open>
+  Первый представитель класса является путём поиска из пустого
+  sleep-множества. Это частный случай предыдущей леммы для пустого
+  префикса.
+\<close>
+
 lemma tso_dfs_first_is_path:
   assumes first: "tso_dfs_first P s w"
   shows "tso_dfs_path P s {} w"
@@ -1612,6 +2004,16 @@ proof -
     by (rule tso_dfs_first_suffix_path[OF first decomp pref0 run0])
   then show ?thesis by simp
 qed
+
+section \<open>Покрытие классов Мазуркевича\<close>
+
+text \<open>
+  Для любого максимального прогона, длина которого не превосходит
+  топлива, поиск со sleep-множествами из пустого sleep-множества
+  находит эквивалентную трассу. Доказательство берёт первый
+  представитель класса, показывает, что он является путём поиска, и
+  заключает, что путь принадлежит результату обхода.
+\<close>
 
 theorem tso_sleep_explore_covers:
   assumes max: "tso_maximal_run P s w"
@@ -1632,6 +2034,12 @@ proof -
   qed
 qed
 
+text \<open>
+  Для программы без переходов достаточно топлива не меньше меры
+  состояния: длина максимального прогона ограничена мерой, поэтому
+  покрытие следует из предыдущей теоремы.
+\<close>
+
 corollary tso_sleep_explore_covers_jump_free:
   assumes jf: "jump_free P"
     and pc: "\<forall>q < n_procs P. tpc_of s q \<le> length (code P q)"
@@ -1646,6 +2054,12 @@ proof -
   then have "length w \<le> fuel" using fuel by simp
   then show ?thesis by (rule tso_sleep_explore_covers[OF max])
 qed
+
+text \<open>
+  Для программы без переходов покрытие выполняется из начального
+  состояния, если топливо не меньше меры этого состояния. Начальные
+  программные счётчики удовлетворяют нужному ограничению.
+\<close>
 
 corollary tso_sleep_explore_covers_initial:
   assumes jf: "jump_free P"

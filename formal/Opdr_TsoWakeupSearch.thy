@@ -9,18 +9,55 @@ text \<open>
   class whose maximal representative fits in the fuel.
 \<close>
 
+text \<open>
+  Файл задаёт поиск по дереву пробуждения для акторов TSO. Открытое
+  дерево после очистки спящих корней сеется всеми разрешёнными
+  бодрствующими акторами. Сначала доказываются свойства открытости,
+  детей и посева. Затем взаимный обход \<open>tso_wake_explore\<close> следует
+  только корням дерева. Если дерево открыто, этот обход совпадает с
+  поиском со sleep-множествами и потому покрывает каждый класс
+  Мазуркевича, укладывающийся в топливо.
+\<close>
+
+section \<open>Открытые деревья и подготовка\<close>
+
+text \<open>
+  Дерево открыто, если это лист или узел без дочерних ветвей.
+  Открытое дерево ещё не хранит дополнительных продолжений, поэтому
+  его можно засеять всеми допустимыми корнями.
+\<close>
+
 fun tso_wt_open :: "tso_wtree \<Rightarrow> bool" where
   "tso_wt_open TsoWLeaf = True"
 | "tso_wt_open (TsoWNode ch) = (\<forall>actor. ch actor = None)"
+
+text \<open>
+  Дочернее дерево актора: у листа остаётся лист, у узла берётся
+  существующая ветвь либо пустое дерево. Операция передаёт ребёнку
+  продолжения, которые начинаются после выбранного актора.
+\<close>
 
 fun tso_wt_child :: "tso_wtree \<Rightarrow> tactor \<Rightarrow> tso_wtree" where
   "tso_wt_child TsoWLeaf _ = TsoWLeaf"
 | "tso_wt_child (TsoWNode ch) actor =
      (case ch actor of None \<Rightarrow> tso_wt_empty | Some t \<Rightarrow> t)"
 
+text \<open>
+  Список разрешённых акторов вне sleep-множества, в порядке
+  \<open>tso_actor_order\<close>. Этот список используется для посева открытого
+  дерева.
+\<close>
+
 definition tso_wake_seed_list :: "program \<Rightarrow> tso_state \<Rightarrow> tactor set \<Rightarrow> tactor list" where
   "tso_wake_seed_list P s Sleep =
      [actor\<leftarrow>tso_actor_order P. tso_enabled P actor s \<and> actor \<notin> Sleep]"
+
+text \<open>
+  Подготовка дерева: сначала удаляются спящие корни; если результат
+  открыт, он сеется списком разрешённых бодрствующих акторов, иначе
+  остаётся без посева. Так поиск открывает все допустимые начала,
+  когда дерево ещё пусто.
+\<close>
 
 definition tso_wake_ready ::
   "program \<Rightarrow> tso_state \<Rightarrow> tactor set \<Rightarrow> tso_wtree \<Rightarrow> tso_wtree"
@@ -29,24 +66,54 @@ where
      (let W' = tso_wt_remove_sleeping Sleep W in
       if tso_wt_open W' then tso_wt_seed (tso_wake_seed_list P s Sleep) W' else W')"
 
+text \<open>
+  Лист открыт. Это базовый случай открытости.
+\<close>
+
 lemma tso_wt_open_leaf: "tso_wt_open TsoWLeaf"
   by simp
 
+text \<open>
+  Пустое дерево открыто: у него нет дочерних ветвей. Начальное
+  дерево поиска поэтому можно сеять.
+\<close>
+
 lemma tso_wt_open_empty: "tso_wt_open tso_wt_empty"
   by (simp add: tso_wt_empty_def)
+
+text \<open>
+  Удаление спящих корней сохраняет открытость. Если дерево было
+  открытым, после очистки оно остаётся открытым.
+\<close>
 
 lemma tso_wt_remove_sleeping_open:
   assumes "tso_wt_open W"
   shows "tso_wt_open (tso_wt_remove_sleeping Sleep W)"
   using assms by (cases W) simp_all
 
+text \<open>
+  Вставка любой последовательности в лист оставляет лист. Лемма
+  обобщает вставку пустой последовательности.
+\<close>
+
 lemma tso_wt_insert_leaf_any: "tso_wt_insert seq TsoWLeaf = TsoWLeaf"
   by (cases seq) simp_all
+
+text \<open>
+  Вставка пустой последовательности в открытое дерево даёт лист.
+  Открытый узел не имеет ветвей, поэтому пустая вставка закрывает его
+  как полностью покрытый.
+\<close>
 
 lemma tso_wt_insert_nil_open:
   assumes "tso_wt_open W"
   shows "tso_wt_insert [] W = TsoWLeaf"
   using assms by (cases W) simp_all
+
+text \<open>
+  Посев листа оставляет лист. Уже покрытое дерево не открывается
+  заново.
+\<close>
 
 lemma tso_wt_seed_leaf: "tso_wt_seed actors TsoWLeaf = TsoWLeaf"
 proof (induct actors)
@@ -60,13 +127,28 @@ next
   then show ?case using Cons.hyps by (simp add: tso_wt_insert_leaf_any)
 qed
 
+text \<open>
+  Ребёнок листа снова лист. Покрытое продолжение остаётся покрытым.
+\<close>
+
 lemma tso_wt_child_leaf: "tso_wt_child TsoWLeaf actor = TsoWLeaf"
   by simp
+
+text \<open>
+  Если дерево открыто, ребёнок любого актора открыт: у открытого
+  узла ветви отсутствуют, поэтому ребёнок — пустое дерево или лист.
+\<close>
 
 lemma tso_wt_open_children:
   assumes "tso_wt_open W"
   shows "tso_wt_open (tso_wt_child W actor)"
   using assms by (cases W) (simp_all add: tso_wt_empty_def)
+
+text \<open>
+  Если все дети дерева открыты, то после вставки одноэлементной
+  последовательности дети тоже открыты. Вставка добавляет лист как
+  ребёнка выбранного актора и не меняет остальные открытые ветви.
+\<close>
 
 lemma tso_wt_insert_singleton_children_open:
   assumes kids: "\<forall>other. tso_wt_open (tso_wt_child W other)"
@@ -104,6 +186,12 @@ next
   qed
 qed
 
+text \<open>
+  Посев сохраняет открытость детей, если до посева все дети были
+  открыты. Лемма нужна, чтобы после подготовки открытого дерева
+  рекурсивный обход снова начинался с открытых детей.
+\<close>
+
 lemma tso_wt_seed_children_open:
   assumes kids: "\<forall>other. tso_wt_open (tso_wt_child W other)"
   shows "tso_wt_open (tso_wt_child (tso_wt_seed actors W) actor)"
@@ -123,6 +211,12 @@ next
     by (simp add: tso_wt_seed_def)
   then show ?case using Cons.hyps[OF kids_ins] by simp
 qed
+
+text \<open>
+  Множество элементов списка посева совпадает с множеством
+  разрешённых акторов вне sleep-множества. Каждый разрешённый актор
+  имеет допустимый номер процесса и потому входит в порядок акторов.
+\<close>
 
 lemma tso_wake_seed_list_set:
   "set (tso_wake_seed_list P s Sleep) = {actor. tso_enabled P actor s \<and> actor \<notin> Sleep}"
@@ -146,6 +240,12 @@ proof (rule set_eqI)
   qed
 qed
 
+text \<open>
+  Если исходное дерево открыто, актор разрешён и не спит, то после
+  подготовки он является корнем. Посев открывает все допустимые
+  начала.
+\<close>
+
 lemma tso_wake_ready_open_root:
   assumes openW: "tso_wt_open W"
     and en: "tso_enabled P actor s"
@@ -164,6 +264,12 @@ proof -
     by (rule tso_wt_seed_root)
   then show ?thesis using ready by simp
 qed
+
+text \<open>
+  Если исходное дерево открыто, после подготовки ребёнок любого
+  актора открыт. Рекурсивный вызов поэтому снова получает открытое
+  дерево.
+\<close>
 
 lemma tso_wake_ready_child_open:
   assumes openW: "tso_wt_open W"
@@ -186,6 +292,17 @@ proof -
   then show ?thesis using ready by simp
 qed
 
+section \<open>Обход по дереву пробуждения\<close>
+
+text \<open>
+  Взаимный поиск по дереву пробуждения. \<open>tso_wake_explore\<close> в
+  терминальном состоянии возвращает пустую трассу, иначе готовит
+  дерево и обходит порядок акторов. \<open>tso_wake_from\<close> следует актору
+  только если он разрешён, не спит и является корнем; ребёнок
+  получает дочернее дерево, а родитель продолжает обход с актором в
+  sleep-множестве.
+\<close>
+
 fun tso_wake_explore ::
   "nat \<Rightarrow> program \<Rightarrow> tso_state \<Rightarrow> tactor set \<Rightarrow> tso_wtree \<Rightarrow> tactor list set"
 and tso_wake_from ::
@@ -206,6 +323,12 @@ where
         \<union> tso_wake_from fuel P s (insert actor Sleep) W actors
       else tso_wake_from fuel P s Sleep W actors)"
 
+text \<open>
+  Если актор запрещён, спит или не является корнем, обход списка
+  пропускает его. Лемма раскрывает отрицательную ветвь
+  \<open>tso_wake_from\<close>.
+\<close>
+
 lemma tso_wake_from_skip:
   assumes neg: "\<not> (tso_enabled P actor s \<and> actor \<notin> Sleep \<and> actor \<in> tso_wt_roots W)"
   shows "tso_wake_from fuel P s Sleep W (actor # actors) =
@@ -221,6 +344,12 @@ proof -
     by simp
   then show ?thesis using neg by (simp add: if_not_P)
 qed
+
+text \<open>
+  Если актор разрешён, бодрствует и является корнем, обход
+  объединяет продолжения через него с обходом остальных акторов.
+  Лемма раскрывает положительную ветвь \<open>tso_wake_from\<close>.
+\<close>
 
 lemma tso_wake_from_take:
   assumes en: "tso_enabled P actor s"
@@ -244,6 +373,14 @@ proof -
     by simp
   then show ?thesis using guard by simp
 qed
+
+text \<open>
+  Если рекурсивный обход на открытых деревьях совпадает с поиском
+  со sleep-множествами, все разрешённые бодрствующие акторы являются
+  корнями, а дети открыты, то обход списка совпадает с
+  \<open>tso_sleep_from\<close>. Дополнительное условие корня тогда не отсекает
+  ни одного допустимого актора.
+\<close>
 
 lemma tso_wake_from_eq_sleep_from:
   assumes ih: "\<And>s Sleep W. tso_wt_open W \<Longrightarrow>
@@ -317,6 +454,13 @@ next
   qed
 qed
 
+text \<open>
+  Если дерево открыто, поиск по дереву пробуждения возвращает те же
+  трассы, что и поиск со sleep-множествами. Подготовка открытого
+  дерева делает корнями всех разрешённых бодрствующих акторов и
+  оставляет детей открытыми.
+\<close>
+
 lemma tso_wake_explore_open_eq_sleep:
   assumes openW: "tso_wt_open W"
   shows "tso_wake_explore fuel P s Sleep W = tso_sleep_explore fuel P s Sleep"
@@ -358,6 +502,13 @@ next
   qed
 qed
 
+text \<open>
+  При открытом дереве и пустом sleep-множестве поиск покрывает
+  каждый класс Мазуркевича, чей максимальный представитель
+  укладывается в топливо. Покрытие следует из равенства с
+  \<open>tso_sleep_explore\<close> и теоремы \<open>tso_sleep_explore_covers\<close>.
+\<close>
+
 theorem tso_wake_explore_covers:
   assumes openW: "tso_wt_open W"
     and sleep0: "Sleep = {}"
@@ -371,6 +522,12 @@ proof -
     using tso_sleep_explore_covers[OF max fuel] sleep0 by simp
   then show ?thesis using eq by simp
 qed
+
+text \<open>
+  Для программы без переходов достаточно топлива не меньше меры
+  состояния: длина максимального прогона ограничена мерой, поэтому
+  покрытие следует из предыдущей теоремы.
+\<close>
 
 corollary tso_wake_explore_covers_jump_free:
   assumes jf: "jump_free P"
