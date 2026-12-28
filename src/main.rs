@@ -6,6 +6,8 @@ use std::process;
 
 use num_bigint::BigInt;
 
+mod formal_loop;
+
 type Pid = usize;
 type Var = usize;
 type MutexId = usize;
@@ -365,6 +367,8 @@ struct ModelChecker<F> {
     bug_traces: Vec<BugTrace>,
     deadlock_traces: Vec<Vec<(Pid, StepAction)>>,
     finished_obs: Vec<(Vec<Val>, Vec<Vec<Val>>)>,
+    explored_paths: Vec<Vec<Pid>>,
+    search_log: Option<Vec<String>>,
 }
 
 impl<F> ModelChecker<F>
@@ -396,6 +400,14 @@ where
             bug_traces: Vec::new(),
             deadlock_traces: Vec::new(),
             finished_obs: Vec::new(),
+            explored_paths: Vec::new(),
+            search_log: None,
+        }
+    }
+
+    fn note(&mut self, line: String) {
+        if let Some(log) = self.search_log.as_mut() {
+            log.push(line);
         }
     }
 
@@ -934,6 +946,7 @@ where
                     store_buffers,
                 );
                 Self::restore_clocks(resume.p, &resume, proc_vc, last_write_vc, last_read_vc);
+                self.note(format!("UNDO actor={}", resume.p));
                 let depth = execution.len();
                 Self::absorb_races(depth, &mut frame.w, &mut frame.pending_races, races);
                 frame.sleep.insert(resume.p);
@@ -956,6 +969,12 @@ where
                         && store_buffers.iter().all(|b| b.is_empty());
                     if all_finished {
                         self.explored_traces += 1;
+                        self.explored_paths
+                            .push(execution.iter().map(|event| event.pid).collect());
+                        self.note(format!(
+                            "DONE finish path={:?}",
+                            execution.iter().map(|event| event.pid).collect::<Vec<_>>()
+                        ));
                         let obs = (memory.to_vec(), regs.to_vec());
                         if !self.finished_obs.contains(&obs) {
                             self.finished_obs.push(obs);
@@ -978,6 +997,10 @@ where
                     } else {
                         let trace = execution.iter().map(|e| (e.pid, e.action.clone())).collect();
                         self.deadlock_traces.push(trace);
+                        self.note(format!(
+                            "DONE deadlock path={:?}",
+                            execution.iter().map(|event| event.pid).collect::<Vec<_>>()
+                        ));
                         self.tracer
                             .update_node(frame.node_id, "DEADLOCK!", "#FFCDD2");
                     }
@@ -990,6 +1013,10 @@ where
                 }
                 if depth >= self.max_steps {
                     self.pruned_by_bound += 1;
+                    self.note(format!(
+                        "DONE prune path={:?}",
+                        execution.iter().map(|event| event.pid).collect::<Vec<_>>()
+                    ));
                     self.tracer
                         .update_node(frame.node_id, "Bound Exceeded", "#FFF9C4");
                     let finished = stack.pop().expect("pruned frame");
@@ -1000,6 +1027,10 @@ where
                     continue;
                 }
                 if enabled_not_sleep.is_empty() {
+                    self.note(format!(
+                        "DONE sleep path={:?}",
+                        execution.iter().map(|event| event.pid).collect::<Vec<_>>()
+                    ));
                     self.tracer
                         .update_node(frame.node_id, "Sleep-Pruned", "#ECEFF1");
                     let finished = stack.pop().expect("sleep-pruned frame");
@@ -1017,10 +1048,42 @@ where
                 for &pid in &enabled_not_sleep {
                     frame.w.children.entry(pid).or_default();
                 }
+                let roots: Vec<Pid> = frame
+                    .w
+                    .children
+                    .keys()
+                    .copied()
+                    .filter(|pid| frame.enabled.contains(pid) && !frame.sleep.contains(pid))
+                    .collect();
+                let sleep: Vec<Pid> = {
+                    let mut items: Vec<Pid> = frame.sleep.iter().copied().collect();
+                    items.sort_unstable();
+                    items
+                };
+                self.note(format!(
+                    "ENTER depth={} roots={} sleep={}",
+                    depth,
+                    roots
+                        .iter()
+                        .map(usize::to_string)
+                        .collect::<Vec<_>>()
+                        .join(","),
+                    sleep
+                        .iter()
+                        .map(usize::to_string)
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ));
             }
 
-            let next_p = frame.w.children.keys().copied().find(|p| {
-                !frame.processed.contains(p)
+            let total_actors = if self.model == MemoryModel::Tso {
+                self.program.len() * 2
+            } else {
+                self.program.len()
+            };
+            let next_p = (0..total_actors).find(|p| {
+                frame.w.children.contains_key(p)
+                    && !frame.processed.contains(p)
                     && !frame.sleep.contains(p)
                     && frame.enabled.contains(p)
             });
@@ -1034,6 +1097,7 @@ where
             };
 
             frame.processed.insert(p);
+            self.note(format!("PICK actor={p}"));
             let depth = execution.len();
             let node_id = frame.node_id;
             let (action, flushed_var) = self.actor_action(p, pc, store_buffers).unwrap();
@@ -1045,6 +1109,7 @@ where
             };
             let races =
                 self.detect_race(execution, p, &action, flushed_var, local_access, proc_vc);
+            self.note(format!("RACE actor={p} items={}", races.len()));
             Self::absorb_races(depth, &mut frame.w, &mut frame.pending_races, races);
             let new_sleep = self.update_sleep(
                 &frame.sleep,
@@ -1136,6 +1201,7 @@ where
                 local_access,
                 vc: event_vc,
             });
+            self.note(format!("STEP actor={p}"));
             frame.resume = Some(SearchResume {
                 p,
                 undo,
@@ -1658,8 +1724,312 @@ fn check_file(path: &str) -> Result<(), CheckError> {
     Ok(())
 }
 
+struct ControlCase {
+    name: &'static str,
+    program: Vec<Vec<Op>>,
+    vars: usize,
+    regs: usize,
+    mutexes: usize,
+    model: MemoryModel,
+    fuel: usize,
+}
+
+fn control_cases() -> Vec<ControlCase> {
+    vec![
+        ControlCase {
+            name: "racy_increment",
+            program: vec![
+                vec![
+                    Op::Read { var: 0, reg: 0 },
+                    Op::WriteRegAdd {
+                        var: 0,
+                        reg: 0,
+                        delta: v(1),
+                    },
+                ],
+                vec![
+                    Op::Read { var: 0, reg: 0 },
+                    Op::WriteRegAdd {
+                        var: 0,
+                        reg: 0,
+                        delta: v(1),
+                    },
+                ],
+            ],
+            vars: 1,
+            regs: 1,
+            mutexes: 0,
+            model: MemoryModel::SequentialConsistency,
+            fuel: 8,
+        },
+        ControlCase {
+            name: "mutex_increment",
+            program: vec![
+                vec![
+                    Op::Lock { mutex: 0 },
+                    Op::Read { var: 0, reg: 0 },
+                    Op::WriteRegAdd {
+                        var: 0,
+                        reg: 0,
+                        delta: v(1),
+                    },
+                    Op::Unlock { mutex: 0 },
+                ],
+                vec![
+                    Op::Lock { mutex: 0 },
+                    Op::Read { var: 0, reg: 0 },
+                    Op::WriteRegAdd {
+                        var: 0,
+                        reg: 0,
+                        delta: v(1),
+                    },
+                    Op::Unlock { mutex: 0 },
+                ],
+            ],
+            vars: 1,
+            regs: 1,
+            mutexes: 1,
+            model: MemoryModel::SequentialConsistency,
+            fuel: 16,
+        },
+        ControlCase {
+            name: "mutex_deadlock",
+            program: vec![
+                vec![
+                    Op::Lock { mutex: 0 },
+                    Op::Lock { mutex: 1 },
+                    Op::Unlock { mutex: 1 },
+                    Op::Unlock { mutex: 0 },
+                ],
+                vec![
+                    Op::Lock { mutex: 1 },
+                    Op::Lock { mutex: 0 },
+                    Op::Unlock { mutex: 0 },
+                    Op::Unlock { mutex: 1 },
+                ],
+            ],
+            vars: 0,
+            regs: 0,
+            mutexes: 2,
+            model: MemoryModel::SequentialConsistency,
+            fuel: 16,
+        },
+        ControlCase {
+            name: "unlock_requires_owner",
+            program: vec![
+                vec![Op::Lock { mutex: 0 }, Op::Unlock { mutex: 0 }],
+                vec![Op::Unlock { mutex: 0 }],
+            ],
+            vars: 0,
+            regs: 0,
+            mutexes: 1,
+            model: MemoryModel::SequentialConsistency,
+            fuel: 8,
+        },
+        ControlCase {
+            name: "spinlock",
+            program: spinlock_program(),
+            vars: 2,
+            regs: 2,
+            mutexes: 0,
+            model: MemoryModel::SequentialConsistency,
+            fuel: 20,
+        },
+        ControlCase {
+            name: "store_buffering_sc",
+            program: vec![
+                vec![
+                    Op::WriteConst { var: 0, val: v(1) },
+                    Op::Read { var: 1, reg: 0 },
+                ],
+                vec![
+                    Op::WriteConst { var: 1, val: v(1) },
+                    Op::Read { var: 0, reg: 0 },
+                ],
+            ],
+            vars: 2,
+            regs: 1,
+            mutexes: 0,
+            model: MemoryModel::SequentialConsistency,
+            fuel: 8,
+        },
+        ControlCase {
+            name: "store_buffering_tso",
+            program: vec![
+                vec![
+                    Op::WriteConst { var: 0, val: v(1) },
+                    Op::Read { var: 1, reg: 0 },
+                ],
+                vec![
+                    Op::WriteConst { var: 1, val: v(1) },
+                    Op::Read { var: 0, reg: 0 },
+                ],
+            ],
+            vars: 2,
+            regs: 1,
+            mutexes: 0,
+            model: MemoryModel::Tso,
+            fuel: 20,
+        },
+        ControlCase {
+            name: "tso_forward",
+            program: vec![vec![
+                Op::WriteConst { var: 0, val: v(1) },
+                Op::Read { var: 0, reg: 0 },
+            ]],
+            vars: 1,
+            regs: 1,
+            mutexes: 0,
+            model: MemoryModel::Tso,
+            fuel: 8,
+        },
+        ControlCase {
+            name: "tso_message",
+            program: vec![
+                vec![
+                    Op::WriteConst { var: 0, val: v(1) },
+                    Op::WriteConst { var: 1, val: v(1) },
+                ],
+                vec![Op::Read { var: 1, reg: 0 }, Op::Read { var: 0, reg: 1 }],
+            ],
+            vars: 2,
+            regs: 2,
+            mutexes: 0,
+            model: MemoryModel::Tso,
+            fuel: 16,
+        },
+        ControlCase {
+            name: "partial_wakeup",
+            program: vec![
+                vec![
+                    Op::WriteConst { var: 0, val: v(1) },
+                    Op::Read { var: 0, reg: 0 },
+                    Op::WriteConst { var: 1, val: v(1) },
+                ],
+                vec![
+                    Op::WriteConst { var: 1, val: v(1) },
+                    Op::Read { var: 1, reg: 0 },
+                    Op::Read { var: 0, reg: 1 },
+                ],
+                vec![
+                    Op::WriteConst { var: 1, val: v(1) },
+                    Op::WriteConst { var: 0, val: v(1) },
+                    Op::Read { var: 1, reg: 0 },
+                ],
+            ],
+            vars: 2,
+            regs: 2,
+            mutexes: 0,
+            model: MemoryModel::SequentialConsistency,
+            fuel: 16,
+        },
+    ]
+}
+
+fn run_checker_case(case: &ControlCase, log: bool) -> ModelChecker<fn(&[Val], &[Vec<Val>]) -> bool> {
+    let mut checker = ModelChecker::new(
+        case.program.clone(),
+        case.vars,
+        case.regs,
+        case.mutexes,
+        case.model,
+        case.fuel,
+        false,
+        (|_, _| true) as fn(&[Val], &[Vec<Val>]) -> bool,
+    );
+    if log {
+        checker.search_log = Some(Vec::new());
+    }
+    checker.try_run(None).expect("control case");
+    checker
+}
+
+fn formal_program(case: &ControlCase) -> formal_loop::Program {
+    formal_loop::Program {
+        model: case.model,
+        code: case.program.clone(),
+        vars: case.vars,
+        regs: case.regs,
+        mutexes: case.mutexes,
+        fuel: case.fuel,
+    }
+}
+
+fn refine(compare_traces: bool) -> i32 {
+    let rustc = std::process::Command::new("rustc")
+        .arg("--version")
+        .output()
+        .ok()
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .unwrap_or_else(|| "rustc unavailable".into());
+    println!("BINARY {}", rustc.trim());
+    let mut failed = false;
+    for case in control_cases() {
+        let checker = run_checker_case(&case, true);
+        let formal = formal_loop::run(&formal_program(&case), true);
+        let mut checker_obs: Vec<_> = checker.finished_obs.clone();
+        checker_obs.sort();
+        checker_obs.dedup();
+        let formal_obs: Vec<_> = formal.observations.iter().cloned().collect();
+        let obs_ok = checker_obs == formal_obs;
+        let dead_ok = checker.deadlock_traces.len() == formal.deadlocks;
+        let prune_ok = checker.pruned_by_bound == formal.pruned;
+        let checker_traces: std::collections::BTreeSet<Vec<Pid>> =
+            checker.explored_paths.iter().cloned().collect();
+        let traces_ok = !compare_traces || checker_traces == formal.traces;
+        if obs_ok && dead_ok && prune_ok && traces_ok {
+            println!(
+                "REFINE {} observations={} deadlocks={} pruned={} traces={}",
+                case.name,
+                checker_obs.len(),
+                formal.deadlocks,
+                formal.pruned,
+                checker.explored_traces
+            );
+        } else {
+            failed = true;
+            println!(
+                "DIFF {} observations={} formal_observations={} deadlocks={} formal_deadlocks={} pruned={} formal_pruned={} traces={} formal_traces={}",
+                case.name,
+                checker_obs.len(),
+                formal_obs.len(),
+                checker.deadlock_traces.len(),
+                formal.deadlocks,
+                checker.pruned_by_bound,
+                formal.pruned,
+                checker_traces.len(),
+                formal.traces.len()
+            );
+        }
+        let checker_log = checker.search_log.clone().unwrap_or_default();
+        if let Some((index, left, right)) = checker_log
+            .iter()
+            .zip(formal.log.iter())
+            .enumerate()
+            .find(|(_, (left, right))| left != right)
+            .map(|(index, (left, right))| (index, left.clone(), right.clone()))
+        {
+            println!(
+                "DIVERGE {} step={} checker={} formal={}",
+                case.name, index, left, right
+            );
+        } else if checker_log.len() != formal.log.len() {
+            println!(
+                "DIVERGE {} step={} checker_len={} formal_len={}",
+                case.name,
+                checker_log.len().min(formal.log.len()),
+                checker_log.len(),
+                formal.log.len()
+            );
+        } else {
+            println!("LOG {} steps={}", case.name, checker_log.len());
+        }
+    }
+    if failed { 1 } else { 0 }
+}
+
 fn print_usage() {
-    eprintln!("использование: opdr [--outcomes | --help | check ФАЙЛ]");
+    eprintln!("использование: opdr [--outcomes | --refine | --refine-traces | --help | check ФАЙЛ]");
 }
 
 fn main() {
@@ -1669,6 +2039,12 @@ fn main() {
         Some("--outcomes") if args.next().is_none() => {
             print_outcomes();
             return;
+        }
+        Some("--refine") if args.next().is_none() => {
+            process::exit(refine(false));
+        }
+        Some("--refine-traces") if args.next().is_none() => {
+            process::exit(refine(true));
         }
         Some("--help") if args.next().is_none() => {
             print_usage();

@@ -12,7 +12,11 @@ cover: semantics
 	cargo run --quiet --release --bin opdr -- --outcomes > rust-outcomes.txt
 	cargo run --quiet --release --bin zcheck -- --cover rust-outcomes.txt z/z-outcomes.txt
 
-verify: cover
+refine:
+	cargo build --quiet --release --bin opdr
+	./target/release/opdr --refine-traces
+
+verify: cover refine
 	cargo test --quiet
 
 clean:
