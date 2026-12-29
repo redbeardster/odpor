@@ -819,6 +819,25 @@ set. На исполнении с корректными часами гонки
 Это проверка конкретного синтеза на контрольных программах.
 Компилятор \texttt{rustc} остаётся доверенным шагом.
 
+\section{Подъём отладочного бинарника}
+
+\texttt{binlift} читает ELF x86-64 или файл \texttt{.class}
+и печатает программу \texttt{.opdr}.
+Для C нужна сборка \texttt{-g -O0}, для Go — сборка \texttt{-N -l},
+для Rust — сборка \texttt{opt-level=0}, для Java — сборка \texttt{javac -g}.
+Потоки C берутся из \texttt{pthread\_create}, горутины — из
+\texttt{runtime.newproc}, потоки Rust — из \texttt{thread::spawn},
+потоки Java — из \texttt{Thread} со ссылкой на метод.
+Глобальные целые, \texttt{AtomicI64}, \texttt{volatile long} и
+\texttt{AtomicLong} становятся ячейками, а
+распознанные загрузки, записи, мьютексы, CAS и ветвления переводятся
+в операции проверщика. Свойство и граница поиска задаются отдельно.
+Java-фрагмент проверяется в модели SC.
+Команда \texttt{make lift} собирает контрольные программы C, Go, Rust и Java,
+поднимает их и сверяет наблюдения с исходными случаями \texttt{opdr}.
+Компиляторы \texttt{gcc}, \texttt{gc}, \texttt{rustc} и \texttt{javac}
+остаются доверенным шагом.
+
 \section{Как воспроизвести}
 
 \begin{enumerate}[leftmargin=1.4em]
@@ -826,6 +845,7 @@ set. На исполнении с корректными часами гонки
   \item Собрать документ: \texttt{make -C docs/isabelle}.
   \item Сверить семантику: \texttt{make -C ocaml compare} и \texttt{make -C z compare}.
   \item Сверить синтез: \texttt{make synth}.
+  \item Поднять отладочные бинарники: \texttt{make lift}.
   \item Проверить три слоя: \texttt{make verify}.
   \item Проверить проверщик: \texttt{cargo test}.
 \end{enumerate}

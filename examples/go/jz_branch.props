@@ -1,0 +1,3 @@
+model sc
+max_steps 16
+require mem main.x 1

@@ -1,0 +1,3 @@
+model tso
+max_steps 8
+require reg 0 0 1

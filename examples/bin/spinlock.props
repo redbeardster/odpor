@@ -1,0 +1,3 @@
+model sc
+max_steps 20
+require mem x 2

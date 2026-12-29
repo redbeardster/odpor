@@ -1,4 +1,4 @@
-This is XeTeX, Version 3.141592653-2.6-0.999997 (TeX Live 2025/Debian) (preloaded format=xelatex 2026.4.10)  29 DEC 2026 14:55
+This is XeTeX, Version 3.141592653-2.6-0.999997 (TeX Live 2025/Debian) (preloaded format=xelatex 2026.4.10)  29 DEC 2026 15:39
 entering extended mode
  restricted \write18 enabled.
  %&-line parsing enabled.
@@ -1079,54 +1079,6 @@ Package microtype Info: Loading generic protrusion settings for font family
 (microtype)             `MinionPro' (encoding: TU).
 (microtype)             For optimal results, create family-specific settings.
 (microtype)             See the microtype manual for details.
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
  [2]
 
 Package fontspec Info: 
@@ -1144,15 +1096,55 @@ Package fontspec Info:
 Package fontspec Info: 
 (fontspec)             CharisSIL-Regular scale = 0.92.
 
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
  [3]
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
 
 Package fontspec Info: 
 (fontspec)             CharisSIL-Regular scale = 0.92.
@@ -1257,6 +1249,14 @@ Package fontspec Info:
 (fontspec)             CharisSIL-Regular scale = 0.92.
 
 
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
 Underfull \hbox (badness 10000) in paragraph at lines 561--566
 []\TU/CharisSIL(2)/m/n/10.95 Теория \TU/CharisSIL(3)/m/n/10.95 Opdr_TsoTraces \
 TU/CharisSIL(2)/m/n/10.95 строит трассы последовательностей акторов. Теории
@@ -1340,6 +1340,7 @@ Package fontspec Info:
 Package fontspec Info: 
 (fontspec)             CharisSIL-Regular scale = 0.92.
 
+[7]
 
 Package fontspec Info: 
 (fontspec)             CharisSIL-Regular scale = 0.92.
@@ -1825,7 +1826,6 @@ Overfull \hbox (17.0pt too wide) in paragraph at lines 664--665
 [][] 
  []
 
-[7]
 
 Package fontspec Info: 
 (fontspec)             CharisSIL-Regular scale = 0.92.
@@ -1846,6 +1846,7 @@ Package fontspec Info:
 Package fontspec Info: 
 (fontspec)             CharisSIL-Regular scale = 0.92.
 
+[8]
 
 Package fontspec Info: 
 (fontspec)             CharisSIL-Regular scale = 0.92.
@@ -1854,7 +1855,6 @@ Package fontspec Info:
 Package fontspec Info: 
 (fontspec)             CharisSIL-Regular scale = 0.92.
 
- [8]
 
 Package fontspec Info: 
 (fontspec)             CharisSIL-Regular scale = 0.92.
@@ -1878,54 +1878,6 @@ Overfull \hbox (17.0pt too wide) in paragraph at lines 721--722
  []
 
 [9]
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
-
-Package fontspec Info: 
-(fontspec)             CharisSIL-Regular scale = 0.92.
-
 
 Package fontspec Info: 
 (fontspec)             CharisSIL-Regular scale = 0.92.
@@ -2027,18 +1979,150 @@ Package fontspec Info:
 Package fontspec Info: 
 (fontspec)             CharisSIL-Regular scale = 0.92.
 
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
+
+Package fontspec Info: 
+(fontspec)             CharisSIL-Regular scale = 0.92.
+
  [11] (./opdr-isabelle.aux)
  ***********
 LaTeX2e <2025-11-01>
 L3 programming layer <2026-01-19>
  ***********
 Package rerunfilecheck Info: File `opdr-isabelle.out' has not changed.
-(rerunfilecheck)             Checksum: 02ABB16BE47C3CBC17E98666213E4795;5972.
+(rerunfilecheck)             Checksum: 87B7170119CBAA5B585859746C338B8D;6241.
  ) 
 Here is how much of TeX's memory you used:
  19342 strings out of 468173
  369654 string characters out of 5435520
- 975154 words of memory out of 5000000
+ 976443 words of memory out of 5000000
  47779 multiletter control sequences out of 15000+600000
  636421 words of font info for 129 fonts, out of 8000000 for 9000
  1348 hyphenation exceptions out of 8191
