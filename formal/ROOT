@@ -68,6 +68,7 @@ session Opdr = "HOL-Library" +
     Opdr_TsoDpor
     Opdr_TsoCheckerCover
     Opdr_TsoCheckerRefine
+    Opdr_Code
     Opdr_TsoExamples
     Opdr_Examples
     Opdr_Spinlock

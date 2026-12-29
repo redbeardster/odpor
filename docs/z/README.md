@@ -17,3 +17,18 @@ isabelle build -D formal
 ```bash
 make -C z compare
 ```
+
+Та же запись содержит исполнимые поиски `code_search` и `tso_code_search`.
+`zgen` переводит уравнения Z в функции Rust над небольшим исполнителем значений:
+числа, списки, конструкторы, функции, `case` и `let`. Порождённый модуль
+лежит в `src/generated/opdr.rs`. `zrun` строит контрольные программы, вызывает
+порождённый поиск и печатает те же строки `CASE` и `OBS`, что и `opdr --outcomes`.
+
+```bash
+cargo run --release --bin zgen
+cargo run --release --bin zrun
+make synth
+```
+
+Совпадение на контрольных программах проверяет этот конкретный синтез.
+Компилятор `rustc` остаётся доверенным шагом.

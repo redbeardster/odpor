@@ -808,12 +808,24 @@ set. На исполнении с корректными часами гонки
 сверяется с исполнимой записью этого цикла командой
 \texttt{opdr --refine-traces}.
 
+\section{Синтез проверщика из Z}
+
+Теория \texttt{Opdr\_Code} записывает циклы поиска списками.
+Сборка сессии печатает \texttt{code\_search} и \texttt{tso\_code\_search}
+в \texttt{docs/z/opdr.zed}. Команда \texttt{zgen} переводит эту запись
+в функции Rust, а \texttt{zrun} запускает порождённый поиск на
+контрольных программах. Команда \texttt{make synth} сверяет строки
+\texttt{CASE} и множества \texttt{OBS} с \texttt{opdr --outcomes}.
+Это проверка конкретного синтеза на контрольных программах.
+Компилятор \texttt{rustc} остаётся доверенным шагом.
+
 \section{Как воспроизвести}
 
 \begin{enumerate}[leftmargin=1.4em]
   \item Собрать формальную сессию: \texttt{isabelle build -D formal}.
   \item Собрать документ: \texttt{make -C docs/isabelle}.
   \item Сверить семантику: \texttt{make -C ocaml compare} и \texttt{make -C z compare}.
+  \item Сверить синтез: \texttt{make synth}.
   \item Проверить три слоя: \texttt{make verify}.
   \item Проверить проверщик: \texttt{cargo test}.
 \end{enumerate}

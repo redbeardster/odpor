@@ -1,4 +1,4 @@
-.PHONY: all proofs semantics cover verify clean
+.PHONY: all proofs semantics cover synth verify clean
 
 all: verify
 
@@ -16,10 +16,16 @@ refine:
 	cargo build --quiet --release --bin opdr
 	./target/release/opdr --refine-traces
 
-verify: cover refine
+synth: proofs
+	cargo run --quiet --release --bin zgen
+	cargo run --quiet --release --bin zrun > gen-outcomes.txt
+	cargo run --quiet --release --bin opdr -- --outcomes > rust-outcomes.txt
+	cargo run --quiet --release --bin zrun -- --compare gen-outcomes.txt rust-outcomes.txt
+
+verify: cover refine synth
 	cargo test --quiet
 
 clean:
-	rm -f rust-outcomes.txt
+	rm -f rust-outcomes.txt gen-outcomes.txt
 	$(MAKE) -C z clean
 	$(MAKE) -C ocaml clean

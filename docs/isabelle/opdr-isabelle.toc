@@ -27,4 +27,5 @@
 \contentsline {subsection}{\numberline {9.4}Какие отличия не являются недочётом}{9}{subsection.9.4}%
 \contentsline {subsection}{\numberline {9.5}Какие отличия остаются вне этой сверки}{10}{subsection.9.5}%
 \contentsline {section}{\numberline {10}Три слоя проверки}{10}{section.10}%
-\contentsline {section}{\numberline {11}Как воспроизвести}{10}{section.11}%
+\contentsline {section}{\numberline {11}Синтез проверщика из Z}{10}{section.11}%
+\contentsline {section}{\numberline {12}Как воспроизвести}{11}{section.12}%

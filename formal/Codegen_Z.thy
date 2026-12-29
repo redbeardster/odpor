@@ -289,8 +289,9 @@ fun z_program module_name program =
               else NONE)
       | _ => NONE;
 
-    (* Распознаёт натуральный литерал как ноль или башню Suc. Нужно для той же
-       десятичной печати, что и у целых литералов. *)
+    (* Распознаёт натуральный литерал как ноль, башню Suc или nat_of_num.
+       Нужно для той же десятичной печати, что и у целых литералов:
+       иначе в Z остаётся вызов nat_of_num, а сама константа не печатается. *)
     fun numeral_of_nat t =
       case unfold_const_app t of
         SOME ({sym = Constant c, ...}, []) =>
@@ -298,6 +299,7 @@ fun z_program module_name program =
       | SOME ({sym = Constant c, ...}, [n]) =>
           if base_name c = "Suc" then
             (case numeral_of_nat n of SOME k => SOME (k + 1) | NONE => NONE)
+          else if base_name c = "nat_of_num" then numeral_of_num n
           else NONE
       | _ => NONE;
 

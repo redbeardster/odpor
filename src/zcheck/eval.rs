@@ -451,7 +451,7 @@ impl Parser {
                 let args = self.parse_args("⟩")?;
                 return Ok(Expr::Ctor(name, args));
             }
-            if name.chars().next().is_some_and(|c| c.is_uppercase()) {
+            if name.chars().next().is_some_and(|c| c.is_uppercase()) && self.peek() != "(" {
                 return Ok(Expr::Ctor(name, Vec::new()));
             }
             return Ok(Expr::Name(name));
@@ -497,6 +497,9 @@ impl Parser {
 
     fn parse_type(&mut self) -> Result<()> {
         self.parse_type_atom()?;
+        while self.accept("×") {
+            self.parse_type_atom()?;
+        }
         if self.accept("→") {
             self.parse_type()?;
         }
@@ -777,6 +780,8 @@ impl ZMachine {
         if !found {
             return err("no operation boxes found");
         }
+        self.globals
+            .insert("less_eq".into(), Value::Fun("less_eq".into()));
         Ok(())
     }
 
@@ -839,6 +844,7 @@ impl ZMachine {
                     })
                 }
             }
+            Value::Ctor { name, args } => apply_ctor(&name, &args, arg),
             Value::Native(native) => match native.as_ref() {
                 Native::ProgramCode(code) => {
                     let Value::Int(pid) = arg else {
@@ -866,6 +872,18 @@ impl ZMachine {
     }
 
     fn apply_defined(&mut self, name: &str, args: &[Value]) -> Result<Value> {
+        if name == "less_eq" {
+            if args.len() < 2 {
+                return Ok(Value::Partial {
+                    name: name.to_string(),
+                    args: Rc::new(args.to_vec()),
+                });
+            }
+            if args.len() > 2 {
+                return err("less_eq expects two arguments");
+            }
+            return Ok(Value::Bool(as_int(&args[0])? <= as_int(&args[1])?));
+        }
         let arity = self
             .funs
             .get(name)
@@ -915,12 +933,21 @@ impl ZMachine {
                     .cloned()
                     .ok_or_else(|| ZError(format!("unbound name {name}")))?;
                 if let Value::Fun(fun) = &value {
-                    let arity = self.funs[fun]
-                        .equations
-                        .iter()
-                        .map(|(pats, _)| pats.len())
-                        .max()
-                        .unwrap_or(0);
+                    let arity = if fun == "less_eq" {
+                        2
+                    } else {
+                        self.funs
+                            .get(fun)
+                            .map(|found| {
+                                found
+                                    .equations
+                                    .iter()
+                                    .map(|(pats, _)| pats.len())
+                                    .max()
+                                    .unwrap_or(0)
+                            })
+                            .unwrap_or(0)
+                    };
                     if arity == 0 {
                         return self.apply_defined(fun, &[]);
                     }
@@ -970,17 +997,21 @@ impl ZMachine {
                 env: Rc::new(env.clone()),
             }),
             Expr::Let(pat, rhs, body) => {
-                let mut local = env.clone();
-                if !match_pat(pat, &self.eval(rhs, env)?, &mut local)? {
+                let mut bound = HashMap::new();
+                if !match_pat(pat, &self.eval(rhs, env)?, &mut bound)? {
                     return err("let pattern mismatch");
                 }
+                let mut local = env.clone();
+                local.extend(bound);
                 self.eval(body, &local)
             }
             Expr::Case(scrut, clauses) => {
                 let value = self.eval(scrut, env)?;
                 for (pat, body) in clauses {
-                    let mut local = env.clone();
-                    if match_pat(pat, &value, &mut local)? {
+                    let mut bound = HashMap::new();
+                    if match_pat(pat, &value, &mut bound)? {
+                        let mut local = env.clone();
+                        local.extend(bound);
                         return self.eval(body, &local);
                     }
                 }
@@ -1118,6 +1149,25 @@ fn expr_to_pat(expr: &Expr) -> Result<Pat> {
     })
 }
 
+fn apply_ctor(name: &str, args: &[Value], arg: Value) -> Result<Value> {
+    if name == "Cons" && args.len() == 1 {
+        let Value::Seq(rest) = arg else {
+            return err(format!("Cons expects a sequence, got {arg:?}"));
+        };
+        let mut items = Vec::with_capacity(rest.len() + 1);
+        items.push(args[0].clone());
+        items.extend(rest.iter().cloned());
+        return Ok(Value::seq(items));
+    }
+    if name == "Suc" && args.is_empty() {
+        let n = as_int(&arg)?;
+        return Ok(Value::Int(n + 1));
+    }
+    let mut next = args.to_vec();
+    next.push(arg);
+    Ok(Value::ctor(name, next))
+}
+
 fn match_all(pats: &[Pat], values: &[Value], env: &mut Env) -> Result<bool> {
     if pats.len() != values.len() {
         return Ok(false);
@@ -1224,4 +1274,52 @@ pub fn default_zed_path() -> PathBuf {
 
 pub fn load_machine() -> Result<ZMachine> {
     ZMachine::load(&default_zed_path())
+}
+
+#[allow(dead_code)]
+pub struct SpecFun {
+    pub name: String,
+    pub equations: Vec<(Vec<Pat>, Expr)>,
+}
+
+#[allow(dead_code)]
+pub fn parse_spec(text: &str) -> Result<Vec<SpecFun>> {
+    let mut funs = Vec::new();
+    let mut rest = text;
+    let mut found = false;
+    let machine = ZMachine {
+        funs: HashMap::new(),
+        globals: HashMap::new(),
+    };
+    while let Some(start) = rest.find('┌') {
+        rest = &rest[start + '┌'.len_utf8()..];
+        let Some(end) = rest.find('└') else {
+            return err("unclosed operation box");
+        };
+        let block = &rest[..end];
+        rest = &rest[end + '└'.len_utf8()..];
+        found = true;
+        let lines: Vec<&str> = block
+            .lines()
+            .map(str::trim_end)
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        if lines.is_empty() {
+            continue;
+        }
+        let name = lines[0].split(':').next().unwrap_or("").trim().to_string();
+        let body = lines[1..].join("\n");
+        let mut parsed = Vec::new();
+        for eq in split_equations(&body) {
+            parsed.push(machine.parse_equation(&name, &eq)?);
+        }
+        funs.push(SpecFun {
+            name,
+            equations: parsed,
+        });
+    }
+    if !found {
+        return err("no operation boxes found");
+    }
+    Ok(funs)
 }

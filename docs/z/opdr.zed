@@ -4,7 +4,16 @@
 OPTION[T] ::= none | some⟨T⟩
 (* Free types *)
 
+tso_clock_state ::= TsoClockState⟨ℕ → ℕ → ℕ, RESOURCE → ℕ → ℕ, RESOURCE → ℕ → ℕ⟩
+tso_vc_event ::= TsoVcEvent⟨TACTOR, 𝔹, OPTION[RESOURCE], 𝔹, ℕ, ℕ → ℕ⟩
+undo_info ::= UPc⟨ℕ, ℕ⟩ | UReg⟨ℕ, ℕ, ℕ, ℤ⟩ | UMem⟨ℕ, ℕ, ℕ, ℤ⟩ | UCas⟨ℕ, ℕ, ℕ, ℤ, ℕ, ℤ⟩ | UMutex⟨ℕ, ℕ, ℕ, OPTION[ℕ]⟩
+clock_state ::= ClockState⟨ℕ → ℕ → ℕ, RESOURCE → ℕ → ℕ, RESOURCE → ℕ → ℕ⟩
 RESOURCE ::= RLocal | RMem⟨ℕ⟩ | RMutex⟨ℕ⟩
+tso_code_out ::= TsoCodeOut⟨seq seq TACTOR, ℕ, ℕ, seq (ℕ × seq TACTOR)⟩
+vc_event ::= VcEvent⟨ℕ, OP, ℕ, ℕ → ℕ⟩
+code_tree ::= CLeaf | CNode⟨seq (a × code_tree[a])⟩
+code_out ::= CodeOut⟨seq seq ℕ, ℕ, ℕ, seq (ℕ × seq ℕ)⟩
+tso_undo ::= TUPc⟨ℕ, ℕ⟩ | TUReg⟨ℕ, ℕ, ℕ, ℤ⟩ | TUBuf⟨ℕ, ℕ⟩ | TUFlush⟨ℕ, ℕ, ℤ, seq (ℕ × ℤ)⟩ | TUCas⟨ℕ, ℕ, ℕ, ℤ, ℕ, ℤ⟩ | TUMutex⟨ℕ, ℕ, ℕ, OPTION[ℕ]⟩
 OP ::= Read⟨ℕ, ℕ⟩ | WriteConst⟨ℕ, ℤ⟩ | WriteRegAdd⟨ℕ, ℕ, ℤ⟩ | Cas⟨ℕ, ℤ, ℤ, ℕ⟩ | Lock⟨ℕ⟩ | Unlock⟨ℕ⟩ | JumpIfZero⟨ℕ, ℕ⟩ | Fence
 TACTOR ::= AProc⟨ℕ⟩ | AFlush⟨ℕ⟩
 
@@ -30,8 +39,97 @@ TSOSTATE
 
 (* Operations *)
 
+┌ tso_ev_write : tso_vc_event → 𝔹
+  ∀ x1, x2, x3, x4, x5, x6 • tso_ev_write(TsoVcEvent⟨x1, x2, x3, x4, x5, x6⟩) = x4
+└
+
+┌ tso_ev_local : tso_vc_event → 𝔹
+  ∀ x1, x2, x3, x4, x5, x6 • tso_ev_local(TsoVcEvent⟨x1, x2, x3, x4, x5, x6⟩) = x2
+└
+
+┌ tso_ev_actor : tso_vc_event → TACTOR
+  ∀ x1, x2, x3, x4, x5, x6 • tso_ev_actor(TsoVcEvent⟨x1, x2, x3, x4, x5, x6⟩) = x1
+└
+
+┌ tcs_write : tso_clock_state → RESOURCE → ℕ → ℕ
+  ∀ x1, x2, x3 • tcs_write(TsoClockState⟨x1, x2, x3⟩) = x2
+└
+
+┌ tso_actor_resource : TSOSTATE → TACTOR → OPTION[OP] → OPTION[RESOURCE]
+  ∀ s, actor, aopt • tso_actor_resource(s, actor, aopt) = (case actor of
+     AProc⟨_⟩ ⇒ (case aopt of
+     none ⇒ none
+   | some⟨a⟩ ⇒ some⟨tso_op_resource(a)⟩)
+   | AFlush⟨p⟩ ⇒ map_option(RMem, flush_var(s, p)))
+└
+
+┌ tso_ev_time : tso_vc_event → ℕ
+  ∀ x1, x2, x3, x4, x5, x6 • tso_ev_time(TsoVcEvent⟨x1, x2, x3, x4, x5, x6⟩) = x5
+└
+
+┌ tcs_read : tso_clock_state → RESOURCE → ℕ → ℕ
+  ∀ x1, x2, x3 • tcs_read(TsoClockState⟨x1, x2, x3⟩) = x3
+└
+
+┌ tcs_proc : tso_clock_state → ℕ → ℕ → ℕ
+  ∀ x1, x2, x3 • tcs_proc(TsoClockState⟨x1, x2, x3⟩) = x1
+└
+
+┌ tso_ev_res : tso_vc_event → OPTION[RESOURCE]
+  ∀ x1, x2, x3, x4, x5, x6 • tso_ev_res(TsoVcEvent⟨x1, x2, x3, x4, x5, x6⟩) = x3
+└
+
+┌ tso_clock_notdep_indices : PROGRAM → seq tso_vc_event → ℕ → seq ℕ
+  ∀ p, es, i • tso_clock_notdep_indices(p, es, i) = filter((λ k : ℕ • ((i < k) ∧ (¬ tso_sees(p, es, k, i)))), upt(0, (#es)))
+└
+
+┌ tso_ev_vc : tso_vc_event → ℕ → ℕ
+  ∀ x1, x2, x3, x4, x5, x6 • tso_ev_vc(TsoVcEvent⟨x1, x2, x3, x4, x5, x6⟩) = x6
+└
+
+┌ tso_op_resource : OP → RESOURCE
+  ∀ x, uu • tso_op_resource(Read⟨x, uu⟩) = RMem⟨x⟩
+  ∀ uv, uw • tso_op_resource(WriteConst⟨uv, uw⟩) = RLocal
+  ∀ ux, uy, uz • tso_op_resource(WriteRegAdd⟨ux, uy, uz⟩) = RLocal
+  ∀ x, va, vb, vc • tso_op_resource(Cas⟨x, va, vb, vc⟩) = RMem⟨x⟩
+  ∀ m • tso_op_resource(Lock⟨m⟩) = RMutex⟨m⟩
+  ∀ m • tso_op_resource(Unlock⟨m⟩) = RMutex⟨m⟩
+  ∀ vd, ve • tso_op_resource(JumpIfZero⟨vd, ve⟩) = RLocal
+  tso_op_resource(Fence) = RLocal
+└
+
+┌ tso_local_actor : TSOSTATE → TACTOR → OPTION[OP] → 𝔹
+  ∀ s, actor, aopt • tso_local_actor(s, actor, aopt) = (case actor of
+     AProc⟨p⟩ ⇒ (case aopt of
+     none ⇒ false
+   | some⟨a⟩ ⇒ (local_read(s, p, a) ∨ (tso_op_resource(a) = RLocal)))
+   | AFlush⟨_⟩ ⇒ false)
+└
+
+┌ tso_independent : PROGRAM → TSOSTATE → TACTOR → TACTOR → 𝔹
+  ∀ p, s, a, b • tso_independent(p, s, a, b) = ((¬ (a = b)) ∧ (¬ tso_conflict(p, s, a, b)))
+└
+
+┌ tso_actor_write : TACTOR → OPTION[OP] → 𝔹
+  ∀ actor, aopt • tso_actor_write(actor, aopt) = (case actor of
+     AProc⟨_⟩ ⇒ (case aopt of
+     none ⇒ false
+   | some⟨a⟩ ⇒ tso_op_write(a))
+   | AFlush⟨_⟩ ⇒ true)
+└
+
+┌ tso_actor_op_of : PROGRAM → TACTOR → TSOSTATE → OPTION[OP]
+  ∀ p, actor, s • tso_actor_op_of(p, actor, s) = (case actor of
+     AProc⟨pa⟩ ⇒ tso_next_op(p, pa, s)
+   | AFlush⟨_⟩ ⇒ none)
+└
+
 ┌ update_owner_of : ((ℕ → OPTION[ℕ]) → ℕ → OPTION[ℕ]) → STATE → STATE
   update_owner_of = (λ f : (ℕ → OPTION[ℕ]) → ℕ → OPTION[ℕ], a : STATE • (let make_state⟨f_x1, f_x2, f_x3, f_x4⟩ == a • make_state⟨f_x1, f_x2, f_x3, (f f_x4)⟩))
+└
+
+┌ tso_clock_reversal_seq : PROGRAM → seq tso_vc_event → ℕ → TACTOR → seq TACTOR
+  ∀ p, es, i, actor • tso_clock_reversal_seq(p, es, i, actor) = (map((λ k : ℕ • tso_ev_actor(nth(es, k))), tso_clock_notdep_indices(p, es, i)) ⌢ (⟨actor⟩ ⌢ ⟨⟩))
 └
 
 ┌ update_towner_of : ((ℕ → OPTION[ℕ]) → ℕ → OPTION[ℕ]) → TSOSTATE → TSOSTATE
@@ -48,6 +146,21 @@ TSOSTATE
 
 ┌ update_mem_of : ((ℕ → ℤ) → ℕ → ℤ) → STATE → STATE
   update_mem_of = (λ f : (ℕ → ℤ) → ℕ → ℤ, a : STATE • (let make_state⟨f_x1, f_x2, f_a, f_b⟩ == a • make_state⟨f_x1, (f f_x2), f_a, f_b⟩))
+└
+
+┌ tso_op_write : OP → 𝔹
+  ∀ uu, uv • tso_op_write(Read⟨uu, uv⟩) = false
+  ∀ uw, ux • tso_op_write(WriteConst⟨uw, ux⟩) = false
+  ∀ uy, uz, va • tso_op_write(WriteRegAdd⟨uy, uz, va⟩) = false
+  ∀ vb, vc, vd, ve • tso_op_write(Cas⟨vb, vc, vd, ve⟩) = true
+  ∀ vf • tso_op_write(Lock⟨vf⟩) = true
+  ∀ vg • tso_op_write(Unlock⟨vg⟩) = true
+  ∀ vh, vi • tso_op_write(JumpIfZero⟨vh, vi⟩) = false
+  tso_op_write(Fence) = false
+└
+
+┌ tso_conflict : PROGRAM → TSOSTATE → TACTOR → TACTOR → 𝔹
+  ∀ p, s, a, b • tso_conflict(p, s, a, b) = ((¬ (a = b)) ∧ ((¬ tso_local_actor(s, a, tso_actor_op_of(p, a, s))) ∧ ((¬ tso_local_actor(s, b, tso_actor_op_of(p, b, s))) ∧ ((tso_actor_resource(s, a, tso_actor_op_of(p, a, s)) = tso_actor_resource(s, b, tso_actor_op_of(p, b, s))) ∧ ((¬ (tso_actor_resource(s, a, tso_actor_op_of(p, a, s)) = none)) ∧ (tso_actor_write(a, tso_actor_op_of(p, a, s)) ∨ tso_actor_write(b, tso_actor_op_of(p, b, s))))))))
 └
 
 ┌ update_treg_of : ((ℕ → ℕ → ℤ) → ℕ → ℕ → ℤ) → TSOSTATE → TSOSTATE
@@ -70,12 +183,123 @@ TSOSTATE
   ∀ a, b • independent_ops(a, b) = (¬ conflict(a, b))
 └
 
+┌ tco_traces : tso_code_out → seq seq TACTOR
+  ∀ x1, x2, x3, x4 • tco_traces(TsoCodeOut⟨x1, x2, x3, x4⟩) = x1
+└
+
+┌ tco_pruned : tso_code_out → ℕ
+  ∀ x1, x2, x3, x4 • tco_pruned(TsoCodeOut⟨x1, x2, x3, x4⟩) = x3
+└
+
+┌ tso_step_resource : PROGRAM → TSOSTATE → TACTOR → OPTION[RESOURCE]
+  ∀ p, s, actor • tso_step_resource(p, s, actor) = (case tso_step_local(p, s, actor) of
+     true ⇒ none
+   | false ⇒ (case tso_actor_resource(s, actor, tso_actor_op_of(p, actor, s)) of
+     none ⇒ none
+   | some⟨RLocal⟩ ⇒ none
+   | some⟨RMem⟨nat⟩⟩ ⇒ some⟨RMem⟨nat⟩⟩
+   | some⟨RMutex⟨nat⟩⟩ ⇒ some⟨RMutex⟨nat⟩⟩))
+└
+
 ┌ update_tpc_of : ((ℕ → ℕ) → ℕ → ℕ) → TSOSTATE → TSOSTATE
   update_tpc_of = (λ f : (ℕ → ℕ) → ℕ → ℕ, a : TSOSTATE • (let make_tso_state⟨f_x1, f_a, f_b, f_c, f_d⟩ == a • make_tso_state⟨(f f_x1), f_a, f_b, f_c, f_d⟩))
 └
 
+┌ tco_races : tso_code_out → seq (ℕ × seq TACTOR)
+  ∀ x1, x2, x3, x4 • tco_races(TsoCodeOut⟨x1, x2, x3, x4⟩) = x4
+└
+
+┌ cs_write : clock_state → RESOURCE → ℕ → ℕ
+  ∀ x1, x2, x3 • cs_write(ClockState⟨x1, x2, x3⟩) = x2
+└
+
 ┌ n_mutexes : PROGRAM → ℕ
   ∀ n_procs, n_vars, n_regs, n_mutexes, code, more • n_mutexes(program_ext⟨n_procs, n_vars, n_regs, n_mutexes, code, more⟩) = n_mutexes
+└
+
+┌ tso_code_race_indices : PROGRAM → seq tso_vc_event → TSOSTATE → TACTOR → seq ℕ → seq ℕ
+  ∀ uu, uv, uw, ux • tso_code_race_indices(uu, uv, uw, ux, ⟨⟩) = ⟨⟩
+  ∀ p, es, s, actor, i, rest • tso_code_race_indices(p, es, s, actor, ⟨i⟩ ⌢ rest) = (case tso_code_next_race(p, es, s, i, actor) of
+     true ⇒ (⟨i⟩ ⌢ tso_code_race_indices(p, es, s, actor, rest))
+   | false ⇒ tso_code_race_indices(p, es, s, actor, rest))
+└
+
+┌ tco_dead : tso_code_out → ℕ
+  ∀ x1, x2, x3, x4 • tco_dead(TsoCodeOut⟨x1, x2, x3, x4⟩) = x2
+└
+
+┌ tso_clock_closed_exec : PROGRAM → seq tso_vc_event → ℕ → 𝔹
+  ∀ p, es, i • tso_clock_closed_exec(p, es, i) = exists_upto((#es), (λ k : ℕ • (case (i < k) of
+     true ⇒ (tso_ev_conflict(nth(es, i), nth(es, k)) ∧ tso_sees(p, es, k, i))
+   | false ⇒ false)))
+└
+
+┌ cs_read : clock_state → RESOURCE → ℕ → ℕ
+  ∀ x1, x2, x3 • cs_read(ClockState⟨x1, x2, x3⟩) = x3
+└
+
+┌ cs_proc : clock_state → ℕ → ℕ → ℕ
+  ∀ x1, x2, x3 • cs_proc(ClockState⟨x1, x2, x3⟩) = x1
+└
+
+┌ tso_actor_order : PROGRAM → seq TACTOR
+  ∀ p • tso_actor_order(p) = (map(AProc, upt(0, n_procs(p))) ⌢ map(AFlush, upt(0, n_procs(p))))
+└
+
+┌ flush_var : TSOSTATE → ℕ → OPTION[ℕ]
+  ∀ s, p • flush_var(s, p) = (case tbuf_of(s, p) of
+     ⟨⟩ ⇒ none
+   | ⟨(x, _)⟩ ⌢ _ ⇒ some⟨x⟩)
+└
+
+┌ tso_step_conflict : tso_vc_event → PROGRAM → TSOSTATE → TACTOR → 𝔹
+  ∀ e, p, s, actor • tso_step_conflict(e, p, s, actor) = ((¬ (tso_ev_actor(e) = actor)) ∧ ((¬ tso_ev_local(e)) ∧ ((¬ tso_step_local(p, s, actor)) ∧ ((tso_ev_res(e) = tso_step_resource(p, s, actor)) ∧ ((¬ (tso_ev_res(e) = none)) ∧ (tso_ev_write(e) ∨ tso_step_write(p, s, actor)))))))
+└
+
+┌ tso_ev_conflict : tso_vc_event → tso_vc_event → 𝔹
+  ∀ e1, e2 • tso_ev_conflict(e1, e2) = ((¬ (tso_ev_actor(e1) = tso_ev_actor(e2))) ∧ ((¬ tso_ev_local(e1)) ∧ ((¬ tso_ev_local(e2)) ∧ ((tso_ev_res(e1) = tso_ev_res(e2)) ∧ ((¬ (tso_ev_res(e1) = none)) ∧ (tso_ev_write(e1) ∨ tso_ev_write(e2)))))))
+└
+
+┌ clock_notdep_indices : seq vc_event → ℕ → seq ℕ
+  ∀ es, i • clock_notdep_indices(es, i) = filter((λ k : ℕ • ((i < k) ∧ (¬ sees(es, k, i)))), upt(0, (#es)))
+└
+
+┌ tso_extend_event : PROGRAM → TSOSTATE → TACTOR → seq tso_vc_event → tso_clock_state → seq tso_vc_event × tso_clock_state
+  ∀ p, s, actor, es, c • tso_extend_event(p, s, actor, es, c) = (let f_t == ((#es) + 1) • (let f_stp == tso_clock_step(p, s, actor, f_t, c) • ((es ⌢ (⟨TsoVcEvent⟨actor, tso_step_local(p, s, actor), tso_step_resource(p, s, actor), tso_step_write(p, s, actor), f_t, snd(f_stp)⟩⟩ ⌢ ⟨⟩)), fst(f_stp))))
+└
+
+┌ tso_step_write : PROGRAM → TSOSTATE → TACTOR → 𝔹
+  ∀ p, s, actor • tso_step_write(p, s, actor) = ((¬ (tso_step_resource(p, s, actor) = none)) ∧ tso_actor_write(actor, tso_actor_op_of(p, actor, s)))
+└
+
+┌ tso_step_local : PROGRAM → TSOSTATE → TACTOR → 𝔹
+  ∀ p, s, actor • tso_step_local(p, s, actor) = (case actor of
+     AProc⟨pa⟩ ⇒ (case tso_next_op(p, pa, s) of
+     none ⇒ false
+   | some⟨a⟩ ⇒ local_read(s, pa, a))
+   | AFlush⟨_⟩ ⇒ false)
+└
+
+┌ tso_clock_step : PROGRAM → TSOSTATE → TACTOR → ℕ → tso_clock_state → tso_clock_state × (ℕ → ℕ)
+  ∀ p, s, actor, t, c • tso_clock_step(p, s, actor, t, c) = (let f_rank == tso_actor_rank(p, actor) • (let f_vc0 == tcs_proc(c, f_rank) • (let f_vc_own == (case actor of
+     AProc⟨_⟩ ⇒ f_vc0
+   | AFlush⟨p⟩ ⇒ vc_merge(f_vc0, tcs_proc(c, p))) • (let f_ropt == tso_step_resource(p, s, actor) • (let f_vc1 == (case f_ropt of
+     none ⇒ f_vc_own
+   | some⟨r⟩ ⇒ vc_merge(f_vc_own, tcs_write(c, r))) • (let f_vc2 == (case tso_step_write(p, s, actor) of
+     true ⇒ vc_merge(f_vc1, tcs_read(c, the(f_ropt)))
+   | false ⇒ f_vc1) • (let f_vc == vc_tick(f_rank, t, f_vc2) • (let f_proc == (tcs_proc(c) ⊕ {f_rank ↦ f_vc}) • (let f_write == (case tso_step_write(p, s, actor) of
+     true ⇒ (tcs_write(c) ⊕ {the(f_ropt) ↦ f_vc})
+   | false ⇒ tcs_write(c)) • (let f_read == (case f_ropt of
+     none ⇒ tcs_read(c)
+   | some⟨r⟩ ⇒ (case tso_step_write(p, s, actor) of
+     true ⇒ (tcs_read(c) ⊕ {r ↦ vc_zero})
+   | false ⇒ (tcs_read(c) ⊕ {r ↦ vc_merge(tcs_read(c, r), f_vc)}))) • (TsoClockState⟨f_proc, f_write, f_read⟩, f_vc)))))))))))
+└
+
+┌ tso_actor_rank : PROGRAM → TACTOR → ℕ
+  ∀ p, actor • tso_actor_rank(p, actor) = (case actor of
+     AProc⟨p⟩ ⇒ p
+   | AFlush⟨a⟩ ⇒ plus_nat(n_procs(p), a))
 └
 
 ┌ owner_of : STATE → ℕ → OPTION[ℕ]
@@ -84,6 +308,29 @@ TSOSTATE
 
 ┌ n_procs : PROGRAM → ℕ
   ∀ n_procs, n_vars, n_regs, n_mutexes, code, more • n_procs(program_ext⟨n_procs, n_vars, n_regs, n_mutexes, code, more⟩) = n_procs
+└
+
+┌ tso_terminal_exec : PROGRAM → TSOSTATE → 𝔹
+  ∀ p, s • tso_terminal_exec(p, s) = (all_interval_nat((λ pa : ℕ • (¬ tso_enabled(p, AProc⟨pa⟩, s))), 0, n_procs(p)) ∧ all_interval_nat((λ p : ℕ • null(tbuf_of(s, p))), 0, n_procs(p)))
+└
+
+┌ tso_finished_exec : PROGRAM → TSOSTATE → 𝔹
+  ∀ p, s • tso_finished_exec(p, s) = (all_interval_nat((λ pa : ℕ • (tpc_of(s, pa) = (#code(p, pa)))), 0, n_procs(p)) ∧ all_interval_nat((λ p : ℕ • null(tbuf_of(s, p))), 0, n_procs(p)))
+└
+
+┌ tso_code_race_pairs : PROGRAM → seq tso_vc_event → TACTOR → seq ℕ → seq (ℕ × seq TACTOR)
+  ∀ uu, uv, uw • tso_code_race_pairs(uu, uv, uw, ⟨⟩) = ⟨⟩
+  ∀ p, es, actor, i, rest • tso_code_race_pairs(p, es, actor, ⟨i⟩ ⌢ rest) = (⟨(i, tso_clock_reversal_seq(p, es, i, actor))⟩ ⌢ tso_code_race_pairs(p, es, actor, rest))
+└
+
+┌ tso_code_race_items : PROGRAM → seq tso_vc_event → TSOSTATE → TACTOR → seq (ℕ × seq TACTOR)
+  ∀ p, es, s, actor • tso_code_race_items(p, es, s, actor) = tso_code_race_pairs(p, es, actor, tso_code_race_indices(p, es, s, actor, code_range((#es))))
+└
+
+┌ tso_has_action : PROGRAM → TACTOR → TSOSTATE → 𝔹
+  ∀ p, actor, s • tso_has_action(p, actor, s) = (case actor of
+     AProc⟨pa⟩ ⇒ (¬ (tso_next_op(p, pa, s) = none))
+   | AFlush⟨pa⟩ ⇒ ((pa < n_procs(p)) ∧ (¬ null(tbuf_of(s, pa)))))
 └
 
 ┌ towner_of : TSOSTATE → ℕ → OPTION[ℕ]
@@ -102,12 +349,86 @@ TSOSTATE
   ∀ n_procs, n_vars, n_regs, n_mutexes, code, more • n_regs(program_ext⟨n_procs, n_vars, n_regs, n_mutexes, code, more⟩) = n_regs
 └
 
+┌ extend_event : ℕ → OP → seq vc_event → clock_state → seq vc_event × clock_state
+  ∀ p, a, es, c • extend_event(p, a, es, c) = (let f_t == ((#es) + 1) • (let f_stp == clock_step(p, a, f_t, c) • ((es ⌢ (⟨VcEvent⟨p, a, f_t, snd(f_stp)⟩⟩ ⌢ ⟨⟩)), fst(f_stp))))
+└
+
+┌ clock_reversal_seq : seq vc_event → ℕ → ℕ → seq ℕ
+  ∀ es, i, q • clock_reversal_seq(es, i, q) = (map((λ k : ℕ • ev_pid(nth(es, k))), clock_notdep_indices(es, i)) ⌢ (⟨q⟩ ⌢ ⟨⟩))
+└
+
+┌ tso_code_next_race : PROGRAM → seq tso_vc_event → TSOSTATE → ℕ → TACTOR → 𝔹
+  ∀ p, es, s, i, actor • tso_code_next_race(p, es, s, i, actor) = ((i < (#es)) ∧ (tso_step_conflict(nth(es, i), p, s, actor) ∧ ((¬ tso_clock_closed_exec(p, es, i)) ∧ (¬ exists_upto((#es), (λ m : ℕ • (case (i < m) of
+     true ⇒ ((tso_ev_actor(nth(es, m)) = actor) ∧ tso_sees(p, es, m, i))
+   | false ⇒ false)))))))
+└
+
+┌ co_traces : code_out → seq seq ℕ
+  ∀ x1, x2, x3, x4 • co_traces(CodeOut⟨x1, x2, x3, x4⟩) = x1
+└
+
+┌ co_pruned : code_out → ℕ
+  ∀ x1, x2, x3, x4 • co_pruned(CodeOut⟨x1, x2, x3, x4⟩) = x3
+└
+
+┌ ev_time : vc_event → ℕ
+  ∀ x1, x2, x3, x4 • ev_time(VcEvent⟨x1, x2, x3, x4⟩) = x3
+└
+
+┌ times_nat : ℕ → ℕ → ℕ
+  ∀ n • times_nat(0, n) = 0
+  ∀ m, n • times_nat(Suc⟨m⟩, n) = plus_nat(n, times_nat(m, n))
+└
+
+┌ tso_n_actors : PROGRAM → ℕ
+  ∀ p • tso_n_actors(p) = times_nat(2, n_procs(p))
+└
+
 ┌ reg_of : STATE → ℕ → ℕ → ℤ
   ∀ x1, x2, x3, x4 • reg_of(make_state⟨x1, x2, x3, x4⟩) = x3
 └
 
 ┌ mem_of : STATE → ℕ → ℤ
   ∀ x1, x2, x3, x4 • mem_of(make_state⟨x1, x2, x3, x4⟩) = x2
+└
+
+┌ capture_undo : ℕ → OP → STATE → undo_info
+  ∀ p, uu, r, s • capture_undo(p, Read⟨uu, r⟩, s) = UReg⟨p, pc_of(s, p), r, reg_of(s, p, r)⟩
+  ∀ p, x, uv, s • capture_undo(p, WriteConst⟨x, uv⟩, s) = UMem⟨p, pc_of(s, p), x, mem_of(s, x)⟩
+  ∀ p, x, uw, ux, s • capture_undo(p, WriteRegAdd⟨x, uw, ux⟩, s) = UMem⟨p, pc_of(s, p), x, mem_of(s, x)⟩
+  ∀ p, x, uy, uz, r, s • capture_undo(p, Cas⟨x, uy, uz, r⟩, s) = UCas⟨p, pc_of(s, p), x, mem_of(s, x), r, reg_of(s, p, r)⟩
+  ∀ p, m, s • capture_undo(p, Lock⟨m⟩, s) = UMutex⟨p, pc_of(s, p), m, owner_of(s, m)⟩
+  ∀ p, m, s • capture_undo(p, Unlock⟨m⟩, s) = UMutex⟨p, pc_of(s, p), m, owner_of(s, m)⟩
+  ∀ p, va, vb, s • capture_undo(p, JumpIfZero⟨va, vb⟩, s) = UPc⟨p, pc_of(s, p)⟩
+  ∀ p, s • capture_undo(p, Fence, s) = UPc⟨p, pc_of(s, p)⟩
+└
+
+┌ code_race_indices : seq vc_event → ℕ → OP → seq ℕ → seq ℕ
+  ∀ uu, uv, uw • code_race_indices(uu, uv, uw, ⟨⟩) = ⟨⟩
+  ∀ es, q, a, i, rest • code_race_indices(es, q, a, ⟨i⟩ ⌢ rest) = (case code_next_race(es, i, q, a) of
+     true ⇒ (⟨i⟩ ⌢ code_race_indices(es, q, a, rest))
+   | false ⇒ code_race_indices(es, q, a, rest))
+└
+
+┌ co_races : code_out → seq (ℕ × seq ℕ)
+  ∀ x1, x2, x3, x4 • co_races(CodeOut⟨x1, x2, x3, x4⟩) = x4
+└
+
+┌ code_insert_races : ℕ → seq (ℕ × seq a) → code_tree[a] → code_tree[a]
+  ∀ uu, w • code_insert_races(uu, ⟨⟩, w) = w
+  ∀ d, r, rs, w • code_insert_races(d, ⟨r⟩ ⌢ rs, w) = code_insert_races(d, rs, (case (fst(r) = d) of
+     true ⇒ ct_insert(snd(r), w)
+   | false ⇒ w))
+└
+
+┌ clock_closed_exec : seq vc_event → ℕ → 𝔹
+  ∀ es, i • clock_closed_exec(es, i) = exists_upto((#es), (λ k : ℕ • (case (i < k) of
+     true ⇒ (conflict(ev_op(nth(es, i)), ev_op(nth(es, k))) ∧ sees(es, k, i))
+   | false ⇒ false)))
+└
+
+┌ ev_pid : vc_event → ℕ
+  ∀ x1, x2, x3, x4 • ev_pid(VcEvent⟨x1, x2, x3, x4⟩) = x1
 └
 
 ┌ treg_of : TSOSTATE → ℕ → ℕ → ℤ
@@ -138,6 +459,40 @@ TSOSTATE
   ∀ a, b • conflict(a, b) = ((¬ (resource_of(a) = RLocal)) ∧ ((¬ (resource_of(b) = RLocal)) ∧ ((resource_of(a) = resource_of(b)) ∧ (is_write(a) ∨ is_write(b)))))
 └
 
+┌ tso_code_explore : ℕ → PROGRAM → TSOSTATE → seq TACTOR → code_tree[TACTOR] → seq tso_vc_event → tso_clock_state → tso_code_out
+  ∀ p, s, sleep, w, es, c • tso_code_explore(0, p, s, sleep, w, es, c) = (case (¬ tso_terminal_exec(p, s)) of
+     true ⇒ TsoCodeOut⟨⟨⟩, 0, one_nat, ⟨⟩⟩
+   | false ⇒ (case tso_finished_exec(p, s) of
+     true ⇒ TsoCodeOut⟨(⟨⟨⟩⟩ ⌢ ⟨⟩), 0, 0, ⟨⟩⟩
+   | false ⇒ TsoCodeOut⟨⟨⟩, one_nat, 0, ⟨⟩⟩))
+  ∀ fuel, p, s, sleep, w, es, c • tso_code_explore(Suc⟨fuel⟩, p, s, sleep, w, es, c) = (case tso_terminal_exec(p, s) of
+     true ⇒ (case tso_finished_exec(p, s) of
+     true ⇒ TsoCodeOut⟨(⟨⟨⟩⟩ ⌢ ⟨⟩), 0, 0, ⟨⟩⟩
+   | false ⇒ TsoCodeOut⟨⟨⟩, one_nat, 0, ⟨⟩⟩)
+   | false ⇒ tso_code_loop(tso_n_actors(p), fuel, p, s, sleep, tso_code_ready(p, s, sleep, w), es, c, ⟨⟩))
+└
+
+┌ co_dead : code_out → ℕ
+  ∀ x1, x2, x3, x4 • co_dead(CodeOut⟨x1, x2, x3, x4⟩) = x2
+└
+
+┌ ev_vc : vc_event → ℕ → ℕ
+  ∀ x1, x2, x3, x4 • ev_vc(VcEvent⟨x1, x2, x3, x4⟩) = x4
+└
+
+┌ ev_op : vc_event → OP
+  ∀ x1, x2, x3, x4 • ev_op(VcEvent⟨x1, x2, x3, x4⟩) = x2
+└
+
+┌ plus_nat : ℕ → ℕ → ℕ
+  ∀ m, n • plus_nat(Suc⟨m⟩, n) = plus_nat(m, (n + 1))
+  ∀ n • plus_nat(0, n) = n
+└
+
+┌ tso_clock0 : tso_clock_state
+  tso_clock0 = TsoClockState⟨(λ _ : ℕ • vc_zero), (λ _ : RESOURCE • vc_zero), (λ _ : RESOURCE • vc_zero)⟩
+└
+
 ┌ tpc_of : TSOSTATE → ℕ → ℕ
   ∀ x1, x2, x3, x4, x5 • tpc_of(make_tso_state⟨x1, x2, x3, x4, x5⟩) = x1
 └
@@ -164,6 +519,80 @@ TSOSTATE
   resource_of(Fence) = RLocal
 └
 
+┌ terminal_exec : PROGRAM → STATE → 𝔹
+  ∀ p, s • terminal_exec(p, s) = all_interval_nat((λ pa : ℕ • (¬ enabled(p, pa, s))), 0, n_procs(p))
+└
+
+┌ finished_exec : PROGRAM → STATE → 𝔹
+  ∀ p, s • finished_exec(p, s) = all_interval_nat((λ pa : ℕ • (pc_of(s, pa) = (#code(p, pa)))), 0, n_procs(p))
+└
+
+┌ tso_code_search : ℕ → PROGRAM → TSOSTATE → tso_code_out
+  ∀ fuel, p, s • tso_code_search(fuel, p, s) = tso_code_explore(fuel, p, s, ⟨⟩, CNode⟨⟨⟩⟩, ⟨⟩, tso_clock0)
+└
+
+┌ code_race_pairs : seq vc_event → ℕ → OP → seq ℕ → seq (ℕ × seq ℕ)
+  ∀ uu, uv, uw • code_race_pairs(uu, uv, uw, ⟨⟩) = ⟨⟩
+  ∀ es, q, a, i, rest • code_race_pairs(es, q, a, ⟨i⟩ ⌢ rest) = (⟨(i, clock_reversal_seq(es, i, q))⟩ ⌢ code_race_pairs(es, q, a, rest))
+└
+
+┌ code_race_items : seq vc_event → ℕ → OP → seq (ℕ × seq ℕ)
+  ∀ es, q, a • code_race_items(es, q, a) = code_race_pairs(es, q, a, code_race_indices(es, q, a, code_range((#es))))
+└
+
+┌ map_option : (a → b) → OPTION[a] → OPTION[b]
+  ∀ f • map_option(f, none) = none
+  ∀ f, x2 • map_option(f, some⟨x2⟩) = some⟨(f x2)⟩
+└
+
+┌ tso_code_sleep : PROGRAM → TSOSTATE → TACTOR → seq TACTOR → seq TACTOR
+  ∀ uu, uv, uw • tso_code_sleep(uu, uv, uw, ⟨⟩) = ⟨⟩
+  ∀ p, s, actor, q, qs • tso_code_sleep(p, s, actor, ⟨q⟩ ⌢ qs) = (case (¬ tso_has_action(p, q, s)) of
+     true ⇒ (⟨q⟩ ⌢ tso_code_sleep(p, s, actor, qs))
+   | false ⇒ (case (q = actor) of
+     true ⇒ tso_code_sleep(p, s, actor, qs)
+   | false ⇒ (case tso_independent(p, s, q, actor) of
+     true ⇒ (⟨q⟩ ⌢ tso_code_sleep(p, s, actor, qs))
+   | false ⇒ tso_code_sleep(p, s, actor, qs))))
+└
+
+┌ tso_code_ready : PROGRAM → TSOSTATE → seq TACTOR → code_tree[TACTOR] → code_tree[TACTOR]
+  ∀ p, s, sleep, w • tso_code_ready(p, s, sleep, w) = (let f_w == ct_remove(sleep, w) • (case ct_open(f_w) of
+     true ⇒ ct_seed(tso_code_awake(p, s, sleep, tso_actor_order(p)), f_w)
+   | false ⇒ f_w))
+└
+
+┌ tso_code_empty : tso_code_out
+  tso_code_empty = TsoCodeOut⟨⟨⟩, 0, 0, ⟨⟩⟩
+└
+
+┌ tso_code_awake : PROGRAM → TSOSTATE → seq TACTOR → seq TACTOR → seq TACTOR
+  ∀ uu, uv, uw • tso_code_awake(uu, uv, uw, ⟨⟩) = ⟨⟩
+  ∀ p, s, sleep, actor, actors • tso_code_awake(p, s, sleep, ⟨actor⟩ ⌢ actors) = (case (tso_enabled(p, actor, s) ∧ (¬ code_mem(actor, sleep))) of
+     true ⇒ (⟨actor⟩ ⌢ tso_code_awake(p, s, sleep, actors))
+   | false ⇒ tso_code_awake(p, s, sleep, actors))
+└
+
+┌ code_next_race : seq vc_event → ℕ → ℕ → OP → 𝔹
+  ∀ es, i, q, a • code_next_race(es, i, q, a) = ((i < (#es)) ∧ ((¬ (ev_pid(nth(es, i)) = q)) ∧ (conflict(ev_op(nth(es, i)), a) ∧ ((¬ clock_closed_exec(es, i)) ∧ (¬ exists_upto((#es), (λ m : ℕ • (case (i < m) of
+     true ⇒ ((ev_pid(nth(es, m)) = q) ∧ sees(es, m, i))
+   | false ⇒ false))))))))
+└
+
+┌ one_nat : ℕ
+  one_nat = 1
+└
+
+┌ max : a → a → a
+  ∀ a, b • max(a, b) = (case less_eq(a, b) of
+     true ⇒ b
+   | false ⇒ a)
+└
+
+┌ tso_sees : PROGRAM → seq tso_vc_event → ℕ → ℕ → 𝔹
+  ∀ p, es, j, i • tso_sees(p, es, j, i) = ((i < j) ∧ ((j < (#es)) ∧ (tso_ev_time(nth(es, i)) ≤ tso_ev_vc(nth(es, j), tso_actor_rank(p, tso_ev_actor(nth(es, i)))))))
+└
+
 ┌ tso_enabled_op : PROGRAM → ℕ → OP → TSOSTATE → 𝔹
   ∀ pa, p, m, s • tso_enabled_op(pa, p, Lock⟨m⟩, s) = (op_wf(pa, Lock⟨m⟩) ∧ ((towner_of(s, m) = none) ∧ null(tbuf_of(s, p))))
   ∀ pa, p, m, s • tso_enabled_op(pa, p, Unlock⟨m⟩, s) = (op_wf(pa, Unlock⟨m⟩) ∧ (towner_of(s, m) = some⟨p⟩))
@@ -173,6 +602,45 @@ TSOSTATE
   ∀ pa, p, v, va, s • tso_enabled_op(pa, p, WriteConst⟨v, va⟩, s) = op_wf(pa, WriteConst⟨v, va⟩)
   ∀ pa, p, v, va, vb, s • tso_enabled_op(pa, p, WriteRegAdd⟨v, va, vb⟩, s) = op_wf(pa, WriteRegAdd⟨v, va, vb⟩)
   ∀ pa, p, v, va, s • tso_enabled_op(pa, p, JumpIfZero⟨v, va⟩, s) = op_wf(pa, JumpIfZero⟨v, va⟩)
+└
+
+┌ tso_code_next : PROGRAM → TSOSTATE → seq TACTOR → code_tree[TACTOR] → seq TACTOR → seq TACTOR → OPTION[TACTOR]
+  ∀ uu, uv, uw, ux, uy • tso_code_next(uu, uv, uw, ux, uy, ⟨⟩) = none
+  ∀ p, s, sleep, w, done, actor, actors • tso_code_next(p, s, sleep, w, done, ⟨actor⟩ ⌢ actors) = (case ((¬ code_mem(actor, done)) ∧ (tso_enabled(p, actor, s) ∧ ((¬ code_mem(actor, sleep)) ∧ ct_is_root(w, actor)))) of
+     true ⇒ some⟨actor⟩
+   | false ⇒ tso_code_next(p, s, sleep, w, done, actors))
+└
+
+┌ tso_code_loop : ℕ → ℕ → PROGRAM → TSOSTATE → seq TACTOR → code_tree[TACTOR] → seq tso_vc_event → tso_clock_state → seq TACTOR → tso_code_out
+  ∀ fuel, p, s, sleep, w, es, c, done • tso_code_loop(0, fuel, p, s, sleep, w, es, c, done) = tso_code_empty
+  ∀ n, fuel, p, s, sleep, w, es, c, done • tso_code_loop(Suc⟨n⟩, fuel, p, s, sleep, w, es, c, done) = (case tso_code_next(p, s, sleep, w, done, tso_actor_order(p)) of
+     none ⇒ tso_code_empty
+   | some⟨actor⟩ ⇒ (let f_found == tso_code_race_items(p, es, s, actor) • (let f_w1 == code_insert_races((#es), f_found, w) • (let f_child == tso_extend_event(p, s, actor, es, c) • (let f_undo == tso_capture(actor, tso_actor_op(p, actor, s), s) • (let f_s1 == tso_exec(p, actor, s) • (let f_rec == tso_code_explore(fuel, p, f_s1, tso_code_sleep(p, s, actor, sleep), ct_child(f_w1, actor), fst(f_child), snd(f_child)) • (let f_s_back == tso_undo_op(f_undo, f_s1) • (let f_w2 == code_insert_races((#es), tco_races(f_rec), f_w1) • (let f_rest == tso_code_loop(n, fuel, p, f_s_back, code_ins(actor, sleep), f_w2, es, c, code_ins(actor, done)) • (let f_a == (f_found ⌢ (code_ancestor((#es), tco_races(f_rec)) ⌢ tco_races(f_rest))) • tso_code_join(actor, f_rec, f_rest, f_a))))))))))))
+└
+
+┌ tso_code_join : TACTOR → tso_code_out → tso_code_out → seq (ℕ × seq TACTOR) → tso_code_out
+  ∀ actor, rec, rest, found_races • tso_code_join(actor, rec, rest, found_races) = TsoCodeOut⟨(map(Cons⟨actor⟩, tco_traces(rec)) ⌢ tco_traces(rest)), plus_nat(tco_dead(rec), tco_dead(rest)), plus_nat(tco_pruned(rec), tco_pruned(rest)), found_races⟩
+└
+
+┌ code_ancestor : ℕ → seq (ℕ × seq a) → seq (ℕ × seq a)
+  ∀ uu • code_ancestor(uu, ⟨⟩) = ⟨⟩
+  ∀ d, r, rs • code_ancestor(d, ⟨r⟩ ⌢ rs) = (case (fst(r) = d) of
+     true ⇒ code_ancestor(d, rs)
+   | false ⇒ (⟨r⟩ ⌢ code_ancestor(d, rs)))
+└
+
+┌ tso_exec : PROGRAM → TACTOR → TSOSTATE → TSOSTATE
+  ∀ p, actor, s • tso_exec(p, actor, s) = (case actor of
+     AProc⟨pa⟩ ⇒ tso_exec_op(pa, the(tso_next_op(p, pa, s)), s)
+   | AFlush⟨p⟩ ⇒ tso_flush(p, s))
+└
+
+┌ undo_op : undo_info → STATE → STATE
+  ∀ p, k, s • undo_op(UPc⟨p, k⟩, s) = update_pc_of((λ _ : ℕ → ℕ • (pc_of(s) ⊕ {p ↦ k})), s)
+  ∀ p, k, r, v, s • undo_op(UReg⟨p, k, r, v⟩, s) = update_reg_of((λ _ : ℕ → ℕ → ℤ • (reg_of(s) ⊕ {p ↦ (reg_of(s, p) ⊕ {r ↦ v})})), update_pc_of((λ _ : ℕ → ℕ • (pc_of(s) ⊕ {p ↦ k})), s))
+  ∀ p, k, x, v, s • undo_op(UMem⟨p, k, x, v⟩, s) = update_mem_of((λ _ : ℕ → ℤ • (mem_of(s) ⊕ {x ↦ v})), update_pc_of((λ _ : ℕ → ℕ • (pc_of(s) ⊕ {p ↦ k})), s))
+  ∀ p, k, x, v, r, w, s • undo_op(UCas⟨p, k, x, v, r, w⟩, s) = update_reg_of((λ _ : ℕ → ℕ → ℤ • (reg_of(s) ⊕ {p ↦ (reg_of(s, p) ⊕ {r ↦ w})})), update_mem_of((λ _ : ℕ → ℤ • (mem_of(s) ⊕ {x ↦ v})), update_pc_of((λ _ : ℕ → ℕ • (pc_of(s) ⊕ {p ↦ k})), s)))
+  ∀ p, k, m, own, s • undo_op(UMutex⟨p, k, m, own⟩, s) = update_owner_of((λ _ : ℕ → OPTION[ℕ] • (owner_of(s) ⊕ {m ↦ own})), update_pc_of((λ _ : ℕ → ℕ • (pc_of(s) ⊕ {p ↦ k})), s))
 └
 
 ┌ next_op : PROGRAM → ℕ → STATE → OPTION[OP]
@@ -202,6 +670,10 @@ TSOSTATE
    | some⟨a⟩ ⇒ enabled_op(pa, p, a, s))
 └
 
+┌ proc_order : PROGRAM → seq ℕ
+  ∀ p • proc_order(p) = upt(0, n_procs(p))
+└
+
 ┌ is_write : OP → 𝔹
   ∀ uu, uv • is_write(Read⟨uu, uv⟩) = false
   ∀ uw, ux • is_write(WriteConst⟨uw, ux⟩) = true
@@ -211,6 +683,69 @@ TSOSTATE
   ∀ vg • is_write(Unlock⟨vg⟩) = true
   ∀ vh, vi • is_write(JumpIfZero⟨vh, vi⟩) = false
   is_write(Fence) = false
+└
+
+┌ code_explore : ℕ → PROGRAM → STATE → seq ℕ → code_tree[ℕ] → seq vc_event → clock_state → code_out
+  ∀ p, s, sleep, w, es, c • code_explore(0, p, s, sleep, w, es, c) = (case (¬ terminal_exec(p, s)) of
+     true ⇒ CodeOut⟨⟨⟩, 0, one_nat, ⟨⟩⟩
+   | false ⇒ (case finished_exec(p, s) of
+     true ⇒ CodeOut⟨(⟨⟨⟩⟩ ⌢ ⟨⟩), 0, 0, ⟨⟩⟩
+   | false ⇒ CodeOut⟨⟨⟩, one_nat, 0, ⟨⟩⟩))
+  ∀ fuel, p, s, sleep, w, es, c • code_explore(Suc⟨fuel⟩, p, s, sleep, w, es, c) = (case terminal_exec(p, s) of
+     true ⇒ (case finished_exec(p, s) of
+     true ⇒ CodeOut⟨(⟨⟨⟩⟩ ⌢ ⟨⟩), 0, 0, ⟨⟩⟩
+   | false ⇒ CodeOut⟨⟨⟩, one_nat, 0, ⟨⟩⟩)
+   | false ⇒ code_loop(n_procs(p), fuel, p, s, sleep, code_ready(p, s, sleep, w), es, c, ⟨⟩))
+└
+
+┌ clock_step : ℕ → OP → ℕ → clock_state → clock_state × (ℕ → ℕ)
+  ∀ p, a, t, c • clock_step(p, a, t, c) = (let f_vc0 == cs_proc(c, p) • (let f_r == resource_of(a) • (let f_vc1 == (case (f_r = RLocal) of
+     true ⇒ f_vc0
+   | false ⇒ vc_merge(f_vc0, cs_write(c, f_r))) • (let f_vc2 == (case ((¬ (f_r = RLocal)) ∧ is_write(a)) of
+     true ⇒ vc_merge(f_vc1, cs_read(c, f_r))
+   | false ⇒ f_vc1) • (let f_vc == vc_tick(p, t, f_vc2) • (let f_proc == (cs_proc(c) ⊕ {p ↦ f_vc}) • (let f_write == (case ((¬ (f_r = RLocal)) ∧ is_write(a)) of
+     true ⇒ (cs_write(c) ⊕ {f_r ↦ f_vc})
+   | false ⇒ cs_write(c)) • (let f_read == (case (f_r = RLocal) of
+     true ⇒ cs_read(c)
+   | false ⇒ (case is_write(a) of
+     true ⇒ (cs_read(c) ⊕ {f_r ↦ vc_zero})
+   | false ⇒ (cs_read(c) ⊕ {f_r ↦ vc_merge(cs_read(c, f_r), f_vc)}))) • (ClockState⟨f_proc, f_write, f_read⟩, f_vc)))))))))
+└
+
+┌ snd : (a × b) → b
+  ∀ x1, x2 • snd((x1, x2)) = x2
+└
+
+┌ fst : (a × b) → a
+  ∀ x1, x2 • fst((x1, x2)) = x1
+└
+
+┌ tso_actor_op : PROGRAM → TACTOR → TSOSTATE → OPTION[OP]
+  ∀ p, actor, s • tso_actor_op(p, actor, s) = (case actor of
+     AProc⟨pa⟩ ⇒ tso_next_op(p, pa, s)
+   | AFlush⟨_⟩ ⇒ none)
+└
+
+┌ exists_upto : ℕ → (ℕ → 𝔹) → 𝔹
+  ∀ uu • exists_upto(0, uu) = false
+  ∀ n, p • exists_upto(Suc⟨n⟩, p) = ((p n) ∨ exists_upto(n, p))
+└
+
+┌ code_search : ℕ → PROGRAM → STATE → code_out
+  ∀ fuel, p, s • code_search(fuel, p, s) = code_explore(fuel, p, s, ⟨⟩, CNode⟨⟨⟩⟩, ⟨⟩, clock0)
+└
+
+┌ all_interval_nat : (ℕ → 𝔹) → ℕ → ℕ → 𝔹
+  ∀ p, i, j • all_interval_nat(p, i, j) = ((j ≤ i) ∨ ((p i) ∧ all_interval_nat(p, (i + 1), j)))
+└
+
+┌ tso_undo_op : tso_undo → TSOSTATE → TSOSTATE
+  ∀ p, k, s • tso_undo_op(TUPc⟨p, k⟩, s) = update_tpc_of((λ _ : ℕ → ℕ • (tpc_of(s) ⊕ {p ↦ k})), s)
+  ∀ p, k, r, v, s • tso_undo_op(TUReg⟨p, k, r, v⟩, s) = update_treg_of((λ _ : ℕ → ℕ → ℤ • (treg_of(s) ⊕ {p ↦ (treg_of(s, p) ⊕ {r ↦ v})})), update_tpc_of((λ _ : ℕ → ℕ • (tpc_of(s) ⊕ {p ↦ k})), s))
+  ∀ p, k, s • tso_undo_op(TUBuf⟨p, k⟩, s) = update_tbuf_of((λ _ : ℕ → seq (ℕ × ℤ) • (tbuf_of(s) ⊕ {p ↦ butlast(tbuf_of(s, p))})), update_tpc_of((λ _ : ℕ → ℕ • (tpc_of(s) ⊕ {p ↦ k})), s))
+  ∀ p, x, old, bs, s • tso_undo_op(TUFlush⟨p, x, old, bs⟩, s) = update_tbuf_of((λ _ : ℕ → seq (ℕ × ℤ) • (tbuf_of(s) ⊕ {p ↦ bs})), update_tmem_of((λ _ : ℕ → ℤ • (tmem_of(s) ⊕ {x ↦ old})), s))
+  ∀ p, k, x, v, r, w, s • tso_undo_op(TUCas⟨p, k, x, v, r, w⟩, s) = update_treg_of((λ _ : ℕ → ℕ → ℤ • (treg_of(s) ⊕ {p ↦ (treg_of(s, p) ⊕ {r ↦ w})})), update_tmem_of((λ _ : ℕ → ℤ • (tmem_of(s) ⊕ {x ↦ v})), update_tpc_of((λ _ : ℕ → ℕ • (tpc_of(s) ⊕ {p ↦ k})), s)))
+  ∀ p, k, m, own, s • tso_undo_op(TUMutex⟨p, k, m, own⟩, s) = update_towner_of((λ _ : ℕ → OPTION[ℕ] • (towner_of(s) ⊕ {m ↦ own})), update_tpc_of((λ _ : ℕ → ℕ • (tpc_of(s) ⊕ {p ↦ k})), s))
 └
 
 ┌ tso_next_op : PROGRAM → ℕ → TSOSTATE → OPTION[OP]
@@ -242,6 +777,73 @@ TSOSTATE
    | AFlush⟨pa⟩ ⇒ ((pa < n_procs(p)) ∧ (¬ null(tbuf_of(s, pa)))))
 └
 
+┌ tso_capture : TACTOR → OPTION[OP] → TSOSTATE → tso_undo
+  ∀ p, uu, s • tso_capture(AFlush⟨p⟩, uu, s) = (case tbuf_of(s, p) of
+     ⟨⟩ ⇒ TUFlush⟨p, 0, tmem_of(s, 0), ⟨⟩⟩
+   | ⟨(x, _)⟩ ⌢ _ ⇒ TUFlush⟨p, x, tmem_of(s, x), tbuf_of(s, p)⟩)
+  ∀ p, s • tso_capture(AProc⟨p⟩, none, s) = TUPc⟨p, tpc_of(s, p)⟩
+  ∀ p, uv, r, s • tso_capture(AProc⟨p⟩, some⟨Read⟨uv, r⟩⟩, s) = TUReg⟨p, tpc_of(s, p), r, treg_of(s, p, r)⟩
+  ∀ p, uw, ux, s • tso_capture(AProc⟨p⟩, some⟨WriteConst⟨uw, ux⟩⟩, s) = TUBuf⟨p, tpc_of(s, p)⟩
+  ∀ p, uy, uz, va, s • tso_capture(AProc⟨p⟩, some⟨WriteRegAdd⟨uy, uz, va⟩⟩, s) = TUBuf⟨p, tpc_of(s, p)⟩
+  ∀ p, x, vb, vc, r, s • tso_capture(AProc⟨p⟩, some⟨Cas⟨x, vb, vc, r⟩⟩, s) = TUCas⟨p, tpc_of(s, p), x, tmem_of(s, x), r, treg_of(s, p, r)⟩
+  ∀ p, m, s • tso_capture(AProc⟨p⟩, some⟨Lock⟨m⟩⟩, s) = TUMutex⟨p, tpc_of(s, p), m, towner_of(s, m)⟩
+  ∀ p, m, s • tso_capture(AProc⟨p⟩, some⟨Unlock⟨m⟩⟩, s) = TUMutex⟨p, tpc_of(s, p), m, towner_of(s, m)⟩
+  ∀ p, vd, ve, s • tso_capture(AProc⟨p⟩, some⟨JumpIfZero⟨vd, ve⟩⟩, s) = TUPc⟨p, tpc_of(s, p)⟩
+  ∀ p, s • tso_capture(AProc⟨p⟩, some⟨Fence⟩, s) = TUPc⟨p, tpc_of(s, p)⟩
+└
+
+┌ ct_is_root : code_tree[a] → a → 𝔹
+  ∀ uu • ct_is_root(CLeaf, uu) = true
+  ∀ ch, p • ct_is_root(CNode⟨ch⟩, p) = (¬ (ct_lookup(ch, p) = none))
+└
+
+┌ code_sleep : PROGRAM → STATE → OP → seq ℕ → seq ℕ
+  ∀ uu, uv, uw • code_sleep(uu, uv, uw, ⟨⟩) = ⟨⟩
+  ∀ p, s, a, q, qs • code_sleep(p, s, a, ⟨q⟩ ⌢ qs) = (case next_op(p, q, s) of
+     none ⇒ (⟨q⟩ ⌢ code_sleep(p, s, a, qs))
+   | some⟨b⟩ ⇒ (case independent_ops(b, a) of
+     true ⇒ (⟨q⟩ ⌢ code_sleep(p, s, a, qs))
+   | false ⇒ code_sleep(p, s, a, qs)))
+└
+
+┌ code_ready : PROGRAM → STATE → seq ℕ → code_tree[ℕ] → code_tree[ℕ]
+  ∀ p, s, sleep, w • code_ready(p, s, sleep, w) = (let f_w == ct_remove(sleep, w) • (case ct_open(f_w) of
+     true ⇒ ct_seed(code_awake(p, s, sleep, proc_order(p)), f_w)
+   | false ⇒ f_w))
+└
+
+┌ code_range : ℕ → seq ℕ
+  code_range(0) = ⟨⟩
+  ∀ n • code_range(Suc⟨n⟩) = (code_range(n) ⌢ (⟨n⟩ ⌢ ⟨⟩))
+└
+
+┌ code_empty : code_out
+  code_empty = CodeOut⟨⟨⟩, 0, 0, ⟨⟩⟩
+└
+
+┌ code_awake : PROGRAM → STATE → seq ℕ → seq ℕ → seq ℕ
+  ∀ uu, uv, uw • code_awake(uu, uv, uw, ⟨⟩) = ⟨⟩
+  ∀ pa, s, sleep, p, ps • code_awake(pa, s, sleep, ⟨p⟩ ⌢ ps) = (case (enabled(pa, p, s) ∧ (¬ code_mem(p, sleep))) of
+     true ⇒ (⟨p⟩ ⌢ code_awake(pa, s, sleep, ps))
+   | false ⇒ code_awake(pa, s, sleep, ps))
+└
+
+┌ vc_merge : (ℕ → ℕ) → (ℕ → ℕ) → ℕ → ℕ
+  ∀ u, v • vc_merge(u, v) = (λ p : ℕ • max((u p), (v p)))
+└
+
+┌ local_read : TSOSTATE → ℕ → OP → 𝔹
+  ∀ s, p, a • local_read(s, p, a) = (case a of
+     Read⟨x, _⟩ ⇒ (¬ (latest_buf(tbuf_of(s, p), x) = none))
+   | WriteConst⟨_, _⟩ ⇒ false
+   | WriteRegAdd⟨_, _, _⟩ ⇒ false
+   | Cas⟨_, _, _, _⟩ ⇒ false
+   | Lock⟨_⟩ ⇒ false
+   | Unlock⟨_⟩ ⇒ false
+   | JumpIfZero⟨_, _⟩ ⇒ false
+   | Fence ⇒ false)
+└
+
 ┌ latest_buf : seq (ℕ × ℤ) → ℕ → OPTION[ℤ]
   ∀ uu • latest_buf(⟨⟩, uu) = none
   ∀ y, v, bs, x • latest_buf(⟨(y, v)⟩ ⌢ bs, x) = (case latest_buf(bs, x) of
@@ -271,10 +873,87 @@ TSOSTATE
    | Fence ⇒ true)
 └
 
+┌ ct_update : a → code_tree[a] → seq (a × code_tree[a]) → seq (a × code_tree[a])
+  ∀ p, t • ct_update(p, t, ⟨⟩) = (⟨(p, t)⟩ ⌢ ⟨⟩)
+  ∀ p, t, k, u, rest • ct_update(p, t, ⟨(k, u)⟩ ⌢ rest) = (case (k = p) of
+     true ⇒ (⟨(p, t)⟩ ⌢ rest)
+   | false ⇒ (⟨(k, u)⟩ ⌢ ct_update(p, t, rest)))
+└
+
+┌ ct_remove : seq a → code_tree[a] → code_tree[a]
+  ∀ uu • ct_remove(uu, CLeaf) = CLeaf
+  ∀ sleep, ch • ct_remove(sleep, CNode⟨ch⟩) = CNode⟨filter((λ a : a × code_tree[a] • (let (f_k, _) == a • (¬ code_mem(f_k, sleep)))), ch)⟩
+└
+
+┌ ct_lookup : seq (a × code_tree[a]) → a → OPTION[code_tree[a]]
+  ∀ uu • ct_lookup(⟨⟩, uu) = none
+  ∀ k, t, rest, p • ct_lookup(⟨(k, t)⟩ ⌢ rest, p) = (case (k = p) of
+     true ⇒ some⟨t⟩
+   | false ⇒ ct_lookup(rest, p))
+└
+
+┌ ct_insert : seq a → code_tree[a] → code_tree[a]
+  ∀ uu • ct_insert(uu, CLeaf) = CLeaf
+  ∀ uv • ct_insert(⟨⟩, CNode⟨uv⟩) = CLeaf
+  ∀ p, ps, ch • ct_insert(⟨p⟩ ⌢ ps, CNode⟨ch⟩) = CNode⟨ct_update(p, ct_insert(ps, ct_child(CNode⟨ch⟩, p)), ch)⟩
+└
+
+┌ code_next : PROGRAM → STATE → seq ℕ → code_tree[ℕ] → seq ℕ → seq ℕ → OPTION[ℕ]
+  ∀ uu, uv, uw, ux, uy • code_next(uu, uv, uw, ux, uy, ⟨⟩) = none
+  ∀ pa, s, sleep, w, done, p, ps • code_next(pa, s, sleep, w, done, ⟨p⟩ ⌢ ps) = (case ((¬ code_mem(p, done)) ∧ (enabled(pa, p, s) ∧ ((¬ code_mem(p, sleep)) ∧ ct_is_root(w, p)))) of
+     true ⇒ some⟨p⟩
+   | false ⇒ code_next(pa, s, sleep, w, done, ps))
+└
+
+┌ code_loop : ℕ → ℕ → PROGRAM → STATE → seq ℕ → code_tree[ℕ] → seq vc_event → clock_state → seq ℕ → code_out
+  ∀ fuel, p, s, sleep, w, es, c, done • code_loop(0, fuel, p, s, sleep, w, es, c, done) = code_empty
+  ∀ n, fuel, p, s, sleep, w, es, c, done • code_loop(Suc⟨n⟩, fuel, p, s, sleep, w, es, c, done) = (case code_next(p, s, sleep, w, done, proc_order(p)) of
+     none ⇒ code_empty
+   | some⟨pa⟩ ⇒ (let f_a == the(next_op(p, pa, s)) • (let f_found == code_race_items(es, pa, f_a) • (let f_w1 == code_insert_races((#es), f_found, w) • (let f_child == extend_event(pa, f_a, es, c) • (let f_undo == capture_undo(pa, f_a, s) • (let f_s1 == exec_op(pa, f_a, s) • (let f_rec == code_explore(fuel, p, f_s1, code_sleep(p, s, f_a, sleep), ct_child(f_w1, pa), fst(f_child), snd(f_child)) • (let f_s_back == undo_op(f_undo, f_s1) • (let f_w2 == code_insert_races((#es), co_races(f_rec), f_w1) • (let f_rest == code_loop(n, fuel, p, f_s_back, code_ins(pa, sleep), f_w2, es, c, code_ins(pa, done)) • (let f_f_a == (f_found ⌢ (code_ancestor((#es), co_races(f_rec)) ⌢ co_races(f_rest))) • code_join(pa, f_rec, f_rest, f_f_a)))))))))))))
+└
+
+┌ code_join : ℕ → code_out → code_out → seq (ℕ × seq ℕ) → code_out
+  ∀ p, rec, rest, found_races • code_join(p, rec, rest, found_races) = CodeOut⟨(map(Cons⟨p⟩, co_traces(rec)) ⌢ co_traces(rest)), plus_nat(co_dead(rec), co_dead(rest)), plus_nat(co_pruned(rec), co_pruned(rest)), found_races⟩
+└
+
+┌ vc_zero : ℕ → ℕ
+  vc_zero = (λ _ : ℕ • 0)
+└
+
+┌ vc_tick : ℕ → ℕ → (ℕ → ℕ) → ℕ → ℕ
+  ∀ p, t, vc • vc_tick(p, t, vc) = (vc ⊕ {p ↦ t})
+└
+
 ┌ tso_flush : ℕ → TSOSTATE → TSOSTATE
   ∀ p, s • tso_flush(p, s) = (case tbuf_of(s, p) of
      ⟨⟩ ⇒ s
    | ⟨(x, v)⟩ ⌢ bs ⇒ update_tbuf_of((λ _ : ℕ → seq (ℕ × ℤ) • (tbuf_of(s) ⊕ {p ↦ bs})), update_tmem_of((λ _ : ℕ → ℤ • (tmem_of(s) ⊕ {x ↦ v})), s)))
+└
+
+┌ ct_child : code_tree[a] → a → code_tree[a]
+  ∀ uu • ct_child(CLeaf, uu) = CLeaf
+  ∀ ch, p • ct_child(CNode⟨ch⟩, p) = (case ct_lookup(ch, p) of
+     none ⇒ CNode⟨⟨⟩⟩
+   | some⟨t⟩ ⇒ t)
+└
+
+┌ code_mem : a → seq a → 𝔹
+  ∀ uu • code_mem(uu, ⟨⟩) = false
+  ∀ x, y, ys • code_mem(x, ⟨y⟩ ⌢ ys) = ((x = y) ∨ code_mem(x, ys))
+└
+
+┌ code_ins : a → seq a → seq a
+  ∀ x, xs • code_ins(x, xs) = (case code_mem(x, xs) of
+     true ⇒ xs
+   | false ⇒ (⟨x⟩ ⌢ xs))
+└
+
+┌ clock0 : clock_state
+  clock0 = ClockState⟨(λ _ : ℕ • vc_zero), (λ _ : RESOURCE • vc_zero), (λ _ : RESOURCE • vc_zero)⟩
+└
+
+┌ the : OPTION[a] → a
+  ∀ x2 • the(some⟨x2⟩) = x2
 └
 
 ┌ tso_step : PROGRAM → TACTOR → TSOSTATE → OPTION[TSOSTATE]
@@ -295,13 +974,70 @@ TSOSTATE
    | some⟨v⟩ ⇒ v)
 └
 
+┌ ct_seed : seq a → code_tree[a] → code_tree[a]
+  ∀ t • ct_seed(⟨⟩, t) = t
+  ∀ p, ps, t • ct_seed(⟨p⟩ ⌢ ps, t) = ct_seed(ps, ct_insert((⟨p⟩ ⌢ ⟨⟩), t))
+└
+
+┌ ct_open : code_tree[a] → 𝔹
+  ct_open(CLeaf) = true
+  ∀ ch • ct_open(CNode⟨ch⟩) = null(ch)
+└
+
+┌ tso_run : PROGRAM → TSOSTATE → seq TACTOR → OPTION[TSOSTATE]
+  ∀ p, s • tso_run(p, s, ⟨⟩) = some⟨s⟩
+  ∀ p, s, actor, w • tso_run(p, s, ⟨actor⟩ ⌢ w) = (case tso_step(p, actor, s) of
+     none ⇒ none
+   | some⟨s⟩ ⇒ tso_run(p, s, w))
+└
+
+┌ sees : seq vc_event → ℕ → ℕ → 𝔹
+  ∀ es, j, i • sees(es, j, i) = ((i < j) ∧ ((j < (#es)) ∧ (ev_time(nth(es, i)) ≤ ev_vc(nth(es, j), ev_pid(nth(es, i))))))
+└
+
+┌ run : PROGRAM → STATE → seq ℕ → OPTION[STATE]
+  ∀ p, s • run(p, s, ⟨⟩) = some⟨s⟩
+  ∀ pa, s, p, ps • run(pa, s, ⟨p⟩ ⌢ ps) = (case step(pa, p, s) of
+     none ⇒ none
+   | some⟨s⟩ ⇒ run(pa, s, ps))
+└
+
+┌ map : (a → b) → seq a → seq b
+  ∀ f • map(f, ⟨⟩) = ⟨⟩
+  ∀ f, x21, x22 • map(f, ⟨x21⟩ ⌢ x22) = (⟨(f x21)⟩ ⌢ map(f, x22))
+└
+
+┌ butlast : seq a → seq a
+  butlast(⟨⟩) = ⟨⟩
+  ∀ x, xs • butlast(⟨x⟩ ⌢ xs) = (case null(xs) of
+     true ⇒ ⟨⟩
+   | false ⇒ (⟨x⟩ ⌢ butlast(xs)))
+└
+
+┌ filter : (a → 𝔹) → seq a → seq a
+  ∀ p • filter(p, ⟨⟩) = ⟨⟩
+  ∀ p, x, xs • filter(p, ⟨x⟩ ⌢ xs) = (case (p x) of
+     true ⇒ (⟨x⟩ ⌢ filter(p, xs))
+   | false ⇒ filter(p, xs))
+└
+
 ┌ null : seq a → 𝔹
   null(⟨⟩) = true
   ∀ x, xs • null(⟨x⟩ ⌢ xs) = false
 └
 
+┌ upt : ℕ → ℕ → seq ℕ
+  ∀ i, j • upt(i, j) = (case (i < j) of
+     true ⇒ (⟨i⟩ ⌢ upt((i + 1), j))
+   | false ⇒ ⟨⟩)
+└
+
 ┌ nth : seq a → ℕ → a
   ∀ x, xs, n • nth(⟨x⟩ ⌢ xs, Suc⟨n⟩) = nth(xs, n)
   ∀ x, xs • nth(⟨x⟩ ⌢ xs, 0) = x
+└
+
+┌ Let : a → (a → b) → b
+  ∀ s, f • Let(s, f) = (f s)
 └
 
