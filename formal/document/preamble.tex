@@ -1,0 +1,81 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{fontspec}
+\usepackage{polyglossia}
+\setdefaultlanguage{russian}
+\setotherlanguage{english}
+\usepackage{underscore}
+
+\setmainfont{Charis SIL}[
+  Path=/usr/share/fonts/truetype/charis/,
+  Extension=.ttf,
+  UprightFont=CharisSIL-Regular,
+  BoldFont=CharisSIL-Bold,
+  ItalicFont=CharisSIL-Italic,
+  BoldItalicFont=CharisSIL-BoldItalic
+]
+\setsansfont{Charis SIL}[
+  Path=/usr/share/fonts/truetype/charis/,
+  Extension=.ttf,
+  UprightFont=CharisSIL-Regular,
+  BoldFont=CharisSIL-Bold,
+  ItalicFont=CharisSIL-Italic,
+  BoldItalicFont=CharisSIL-BoldItalic
+]
+
+% Minion Pro has no Cyrillic. Missing glyphs, including Russian comments
+% inside ML text, fall back to Charis SIL. Symbols absent from both faces
+% fall back to FreeSerif.
+\directlua{
+  luaotfload.add_fallback("charisfallback", {
+    "Charis SIL:mode=node;",
+    "FreeSerif:mode=node;"
+  })
+}
+\newfontfamily\isabellefont{Minion Pro}[
+  Path=/home/redbeard/.local/share/fonts/,
+  Extension=.ttf,
+  UprightFont=MinionPro-Regular,
+  BoldFont=MinionPro-Bold,
+  ItalicFont=MinionPro-It,
+  BoldItalicFont=MinionPro-BoldIt,
+  RawFeature={fallback=charisfallback}
+]
+\setmonofont{Minion Pro}[
+  Path=/home/redbeard/.local/share/fonts/,
+  Extension=.ttf,
+  UprightFont=MinionPro-Regular,
+  BoldFont=MinionPro-Bold,
+  ItalicFont=MinionPro-It,
+  BoldItalicFont=MinionPro-BoldIt,
+  RawFeature={fallback=charisfallback}
+]
+
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{isabelle,isabellesym}
+\usepackage[hidelinks]{hyperref}
+\usepackage{microtype}
+
+\isabellestyle{tt}
+
+% Isabelle code is set in Minion Pro. Narrative text comments stay in
+% Charis SIL.
+\renewcommand{\isastyle}{\small\isabellefont}
+\renewcommand{\isastylett}{\small\isabellefont}
+\renewcommand{\isastyleminor}{\small\isabellefont}
+\renewcommand{\isastyleminortt}{\small\isabellefont}
+\renewcommand{\isastylescript}{\footnotesize\isabellefont}
+\renewcommand{\isastyletext}{\normalsize\normalfont\rmfamily}
+\renewcommand{\isastyletxt}{\normalfont\rmfamily}
+\renewcommand{\isastylecmt}{\normalfont\rmfamily\itshape}
+
+\renewcommand{\isakeyword}[1]{%
+  {\isabellefont\bfseries\def\isachardot{.}\def\isacharunderscore{\isacharunderscorekeyword}%
+   \def\isacharbraceleft{\{}\def\isacharbraceright{\}}#1}}
+\renewcommand{\isakeywordcontrol}[1]{%
+  {\isabellefont\bfseries\itshape\def\isacharunderscore{\isacharunderscorekeyword}#1\,}}
+
+\pagestyle{plain}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.45em}

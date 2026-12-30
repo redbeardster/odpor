@@ -1,9 +1,12 @@
-.PHONY: all proofs semantics cover synth lift verify clean
+.PHONY: all proofs theory-pdfs semantics cover synth lift verify clean
 
 all: verify
 
 proofs:
 	isabelle build -D formal
+
+theory-pdfs: proofs
+	isabelle document -d formal -o document=pdf Opdr
 
 semantics: proofs
 	$(MAKE) -C z compare

@@ -1,0 +1,31 @@
+#!/bin/sh
+set -eu
+
+mode=${1:-pdf}
+name=${2:-document}
+out=/home/redbeard/rust/opdr/docs/isabelle/theories
+
+if [ "$mode" != pdf ]; then
+  echo "unsupported document mode $mode" >&2
+  exit 1
+fi
+
+mkdir -p "$out"
+
+lualatex -interaction=nonstopmode root.tex
+lualatex -interaction=nonstopmode root.tex
+cp root.pdf "$name.pdf"
+cp root.pdf "$out/Opdr.pdf"
+
+for tex in Opdr_*.tex Codegen_Z.tex; do
+  theory=${tex%.tex}
+  cat > "$theory-root.tex" <<EOF
+\\input{preamble.tex}
+\\begin{document}
+\\section*{\\texttt{$theory}}
+\\input{$theory.tex}
+\\end{document}
+EOF
+  lualatex -interaction=nonstopmode "$theory-root.tex"
+  cp "$theory-root.pdf" "$out/$theory.pdf"
+done

@@ -32,7 +32,7 @@ session Opdr = "HOL-Library" +
     The executable semantics is exported to OCaml for comparison
     with the Rust checker.
   "
-  options [timeout = 600]
+  options [timeout = 600, document_build = build]
   theories
     Opdr_Language
     Opdr_Semantics
@@ -75,3 +75,7 @@ session Opdr = "HOL-Library" +
     Opdr_Export
     Codegen_Z
     Opdr_Export_Z
+  document_files
+    "root.tex"
+    "preamble.tex"
+    "build"

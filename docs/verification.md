@@ -6,7 +6,10 @@
 
 ```bash
 isabelle build -D formal
+make theory-pdfs
 ```
+
+Команда `make theory-pdfs` печатает PDF каждой теории в `docs/isabelle/theories/`. Код Isabelle набран Minion Pro, комментарии — Charis SIL.
 
 Ядро Isabelle проверяет теории сессии `Opdr`. В теориях нет `sorry` и нет `oops`.
 

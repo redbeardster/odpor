@@ -842,6 +842,7 @@ Java-фрагмент проверяется в модели SC.
 
 \begin{enumerate}[leftmargin=1.4em]
   \item Собрать формальную сессию: \texttt{isabelle build -D formal}.
+  \item Напечатать PDF теорий: \texttt{make theory-pdfs}.
   \item Собрать документ: \texttt{make -C docs/isabelle}.
   \item Сверить семантику: \texttt{make -C ocaml compare} и \texttt{make -C z compare}.
   \item Сверить синтез: \texttt{make synth}.
@@ -852,6 +853,7 @@ Java-фрагмент проверяется в модели SC.
 
 Нарратив этого документа набран Charis SIL. Фрагменты Isabelle набраны
 Minion Pro. Символы Isabelle, которых нет в Minion Pro, набираются
-математическим шрифтом документа.
+математическим шрифтом документа. PDF самих теорий лежат в
+\texttt{docs/isabelle/theories/} и набраны теми же шрифтами.
 
 \end{document}
